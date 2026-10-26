@@ -47,6 +47,8 @@ class ManifestStore:
 
     def __init__(self, path: Path, scientific_target: str) -> None:
         self.path = path
+        if path.is_file() and (path.parent / "workspace.json").is_file():
+            scientific_target = json.loads(path.read_text())["scientific_target"]
         self.scientific_target = scientific_target
 
     def initialize(self) -> None:

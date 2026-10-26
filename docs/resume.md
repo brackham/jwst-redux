@@ -53,3 +53,10 @@ writing partial proof. Historical runs and FITS files are unchanged. Paths not r
 manifest are ignored, allowing one snapshot to cover several workspaces. Imports are local and do
 not query MAST or execute calibration. A newly generated snapshot after an unexplained change is
 not a substitute for the missing historical evidence.
+
+## Workspace locations
+
+Readable paths and internal identities are separate. Existing reductions are matched from provenance
+and reused in place; target aliases do not rename an assigned workspace. Optional relocation rebases
+manifest paths and retains the original manifest and all file checksums. Association and science
+bytes remain unchanged. See [workspace migration and interruption recovery](workspaces.md).

@@ -247,7 +247,9 @@ def test_obs002_is_selected_in_an_isolated_workspace_without_touching_obs001(
     )
     assert workspace.root.is_dir()
     assert not obs001_workspace.root.exists()
-    assert workspace.root.name.startswith("go-5799-obs-002-visit-001-exposure-04101-")
+    assert workspace.root.relative_to(config.discovery.output_root).as_posix() == (
+        "go5799/obs002-toi-3884/visit001/niriss-soss/clear-gr700xd-substrip256/exp00001-seq04101"
+    )
     assert workspace.logs.is_dir()
     assert all(workspace.qa(stage).is_dir() for stage in ("stage1", "stage2", "stage3"))
     assert all(obs002_id in uri for uri in downloader.calls)

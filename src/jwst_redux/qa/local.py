@@ -17,6 +17,7 @@ from ..config import (
 from ..exceptions import JWSTReduxError, QAUnavailableError
 from ..modes import FIXED_SLIT_MODE
 from ..provenance import ManifestStore
+from ..workspace_paths import manifest_paths
 
 
 @dataclass(frozen=True)
@@ -55,7 +56,7 @@ def _candidate_manifests(root: Path, query: QueryConfig) -> list[Path]:
     Older/noncanonical names are always inspected.
     """
     candidates = []
-    for path in sorted(root.resolve().glob("groups/*/manifest.json")):
+    for path in sorted(manifest_paths(root.resolve())):
         match = re.fullmatch(
             r"nirspec-nrs_fixedslit-(\d{5})-(\d{3})-(\d{3})-[0-9a-f]{16}", path.parent.name
         )
@@ -81,7 +82,7 @@ def prepare_local_fixedslit_qa(config: BatchConfig) -> LocalQABatch:
             e
             for e in manifest.entries()
             if e.get("operation") in {"group", "stage3"}
-            and e.get("group_id") == path.parent.name
+            and e.get("group_id")
             and e.get("compatibility")
         ]
         if not entries:
@@ -122,8 +123,12 @@ def prepare_local_fixedslit_qa(config: BatchConfig) -> LocalQABatch:
             identity["visit_number"],
             exposures[0],
         )
-        selected = replace(write_config_for_exposure(config, selection), group_id=path.parent.name)
-        label = f"{path.parent.name} / {identity.get('grating')} / {identity.get('fixed_slit')}"
+        selected = replace(
+            write_config_for_exposure(config, selection),
+            group_id=entry["group_id"],
+            workspace_path=path.parent,
+        )
+        label = str(path.parent.relative_to(config.discovery.output_root.resolve()))
         branches.append(LocalQABranch(selected, label))
     if not branches:
         raise QAUnavailableError(
@@ -149,17 +154,17 @@ def resolve_selected_group(config: WriteConfig) -> WriteConfig:
         for entry in open_group_manifest(path).entries():
             identity = entry.get("compatibility", {})
             if (
-                entry.get("group_id") == path.parent.name
+                entry.get("group_id")
                 and config.selection.exposure_id in entry.get("exposure_identifiers", [])
                 and all(
                     _same_id(identity.get(k), getattr(config.selection, k))
                     for k in ("program_id", "observation_id", "visit_number")
                 )
             ):
-                matches.append(path.parent.name)
+                matches.append((entry["group_id"], path.parent))
                 break
     if len(matches) != 1:
         raise QAUnavailableError(
             "Selected exposure must identify exactly one recorded fixed-slit group"
         )
-    return replace(config, group_id=matches[0])
+    return replace(config, group_id=matches[0][0], workspace_path=matches[0][1])

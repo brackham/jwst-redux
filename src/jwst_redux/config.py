@@ -113,6 +113,8 @@ class WriteConfig:
         default_factory=lambda: dict(DEFAULT_SOSS_WAVELENGTH_WINDOWS)
     )
 
+    workspace_path: Path | None = None
+    workspace_metadata: dict[str, Any] | None = None
     resume_target_alias: str | None = None
 
     def overrides_for(self, pipeline_class: str) -> dict[str, Any]:

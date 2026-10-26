@@ -96,16 +96,15 @@ def prepare_batch(config: BatchConfig, *, discoverer: Discoverer | None = None) 
                 detector = dict(reduction.group.compatibility).get("detector")
                 selection = _selection_for(dataset_plan.dataset, exposure, detector=detector)
                 write_config = write_config_for_exposure(config, selection)
+                from .models import SelectedExposure
+                from .workspace import bind_exposure, bind_group
+
                 if mode.execution_scope == "group":
-                    from dataclasses import replace
-
-                    from .group_workflow import group_workspace_id
-
-                    write_config = replace(
+                    write_config = bind_group(write_config, reduction.group)
+                else:
+                    write_config = bind_exposure(
                         write_config,
-                        group_id=group_workspace_id(
-                            reduction.group, config.discovery.output_root.resolve()
-                        ),
+                        SelectedExposure(dataset_plan.dataset, exposure, reduction.group.products),
                     )
                 stage_actions = tuple(
                     (
@@ -129,6 +128,15 @@ def prepare_batch(config: BatchConfig, *, discoverer: Discoverer | None = None) 
                         stage_actions=stage_actions,
                     )
                 )
+    assigned = {}
+    for branch in branches:
+        workspace = Workspace.for_config(branch.config)
+        identity = branch.config.workspace_metadata["identity"]
+        if workspace.root in assigned and assigned[workspace.root] != identity:
+            from .exceptions import PlanningError
+
+            raise PlanningError(f"Planned workspace collision; refusing to merge: {workspace.root}")
+        assigned[workspace.root] = identity
     return PreparedBatch(result, plans, tuple(branches), retention=config.retention)
 
 

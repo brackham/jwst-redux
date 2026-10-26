@@ -29,10 +29,19 @@ def build_compatible_groups(dataset: ScienceDataset) -> tuple[ReductionGroup, ..
     ] = defaultdict(list)
     for exposure in dataset.exposures:
         for detector, products in _product_branches(exposure):
-            exposure_groups[_compatibility_key(exposure, detector)].append((exposure, products))
+            from ..workspace_paths import native_sequence
+
+            sequence = (
+                native_sequence(exposure.exposure_id)
+                if observing_mode_for(exposure).execution_scope == "group"
+                else ""
+            )
+            exposure_groups[(_compatibility_key(exposure, detector), sequence)].append(
+                (exposure, products)
+            )
 
     groups = []
-    for compatibility, members in sorted(exposure_groups.items()):
+    for (compatibility, _sequence), members in sorted(exposure_groups.items()):
         ordered_pairs = tuple(sorted(members, key=lambda item: _exposure_sort_key(item[0])))
         ordered_members = tuple(exposure for exposure, _ in ordered_pairs)
         group_products = []
@@ -77,8 +86,8 @@ def _compatibility_key(exposure: Exposure, detector: str | None) -> tuple[tuple[
     )
     metadata["pipeline_path"] = " -> ".join(pipeline_path_for(exposure).classes)
     values = tuple((field, _compatibility_value(value)) for field, value in metadata.items())
-    if any(not value for _, value in values):
-        missing = [field for field, value in values if not value]
+    if any(not value for field, value in values if field != "target_name"):
+        missing = [field for field, value in values if not value and field != "target_name"]
         raise PlanningError(
             "Cannot determine association compatibility; missing metadata: " + ", ".join(missing)
         )

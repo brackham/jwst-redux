@@ -179,8 +179,8 @@ def test_corrected_masked_name_reuses_legacy_workspace_and_stage2_products(tmp_p
     )
     assert (
         prepare_batch(config, discoverer=lambda _: unrelated).branches[0].config.group_id
-        != branch.config.group_id
-    )
+        == branch.config.group_id
+    )  # Assigned paths follow native exposure identity even when a label changes.
     prepared = prepare_batch(config, discoverer=lambda _: corrected)
     assert prepared.branches[0].config.group_id == branch.config.group_id
 

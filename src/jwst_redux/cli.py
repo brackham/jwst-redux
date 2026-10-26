@@ -84,6 +84,40 @@ def import_checksums(manifest: Path, baseline: Path) -> None:
 
 
 @app.command()
+def migrate_workspaces(
+    root: Path,
+    apply: bool = typer.Option(
+        False, "--apply", help="Explicitly authorize journaled directory relocation."
+    ),
+    adopt: bool = typer.Option(
+        False, "--adopt", help="Record identities in place without relocating products."
+    ),
+) -> None:
+    """Preview legacy workspace locations; no writes unless --apply or --adopt is given."""
+    import json
+
+    from .migration import migrate, preview
+
+    if apply and adopt:
+        _abort(JWSTReduxError("Choose --apply or --adopt, not both"))
+    try:
+        items = migrate(root, adopt=adopt) if apply or adopt else preview(root)
+    except (JWSTReduxError, OSError, ValueError, KeyError, TypeError) as error:
+        _abort(error)
+    console.print_json(
+        json.dumps(
+            {
+                "action": "adopt" if adopt else "apply" if apply else "dry-run",
+                "workspaces": [
+                    item.record("write identity descriptor in place" if adopt else None)
+                    for item in items
+                ],
+            }
+        )
+    )
+
+
+@app.command()
 def plan(config: Path) -> None:
     """Show what would be downloaded and which pipeline stages would run."""
     try:
@@ -507,6 +541,8 @@ def _print_reduction_branch(number: int, reduction_plan: ReductionPlan) -> None:
     group = reduction_plan.group
     console.print(f"\n  [bold]Branch {number}: {group.group_id}[/]")
     console.print("  Compatibility: " + _format_compatibility(group.compatibility))
+    for directory in reduction_plan.stages[0].output_dirs:
+        console.print(f"  Workspace: {directory.parent}")
     console.print(
         "  Exposure members: "
         + ", ".join(exposure.exposure_id or "unknown" for exposure in group.exposures)

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from os.path import commonpath
 from pathlib import Path
 
 from ..config import DiscoveryConfig
@@ -15,6 +16,7 @@ from ..models import (
 )
 from ..modes import observing_mode_for
 from ..pipeline.stages import pipeline_path_for
+from ..workspace import Workspace
 from .associations import build_compatible_groups
 
 
@@ -42,24 +44,35 @@ def _plan_group(config: DiscoveryConfig, group: ReductionGroup) -> ReductionPlan
     if any(path.classes != classes for path in paths[1:]):
         raise PlanningError(f"Group {group.group_id} contains incompatible pipeline paths.")
 
-    raw_inputs = tuple(config.output_root / "raw" / item.filename for item in group.products)
+    detector = dict(group.compatibility).get("detector")
+    workspaces = {
+        e.exposure_id: Workspace.planned(
+            config.output_root,
+            group,
+            None if mode.execution_scope == "group" else e,
+            None if mode.execution_scope == "group" else detector,
+        )
+        for e in group.exposures
+    }
+    roots = tuple(dict.fromkeys(w.root for w in workspaces.values()))
+    common_root = Path(commonpath(roots))
+    raw_inputs = tuple(workspaces[p.exposure_id].raw / p.filename for p in group.products)
     rateints_inputs = tuple(
-        config.output_root
-        / "stage1"
-        / _replace_suffix(item.filename, "_uncal", mode.stage2_input_suffix)
-        for item in group.products
+        workspaces[p.exposure_id].stage1
+        / _replace_suffix(p.filename, "_uncal", mode.stage2_input_suffix)
+        for p in group.products
     )
     calints_inputs = tuple(
-        config.output_root
-        / "stage2"
-        / _replace_suffix(item.filename, "_uncal", mode.stage3_input_suffix)
-        for item in group.products
+        workspaces[p.exposure_id].stage2
+        / _replace_suffix(p.filename, "_uncal", mode.stage3_input_suffix)
+        for p in group.products
     )
     stages = [
         PipelineStage(
             name="Detector1Pipeline",
             inputs=raw_inputs,
-            output_dir=config.output_root / "stage1",
+            output_dir=common_root / "stage1",
+            output_dirs=tuple(root / "stage1" for root in roots),
             input_suffix="_uncal",
             output_suffixes=("_rate", "_rateints") if mode.is_tso else ("_rate",),
         ),
@@ -69,7 +82,8 @@ def _plan_group(config: DiscoveryConfig, group: ReductionGroup) -> ReductionPlan
             PipelineStage(
                 name="Spec2Pipeline",
                 inputs=rateints_inputs,
-                output_dir=config.output_root / "stage2",
+                output_dir=common_root / "stage2",
+                output_dirs=tuple(root / "stage2" for root in roots),
                 input_suffix=mode.stage2_input_suffix,
                 output_suffixes=mode.stage2_output_suffixes,
                 association_required=mode.stage2_association_rule is not None,
@@ -81,7 +95,8 @@ def _plan_group(config: DiscoveryConfig, group: ReductionGroup) -> ReductionPlan
             PipelineStage(
                 name=mode.stage3_class,
                 inputs=calints_inputs,
-                output_dir=config.output_root / "stage3",
+                output_dir=common_root / "stage3",
+                output_dirs=tuple(root / "stage3" for root in roots),
                 input_suffix=mode.stage3_input_suffix,
                 output_suffixes=mode.stage3_output_suffixes,
                 association_required=True,

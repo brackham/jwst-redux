@@ -29,7 +29,7 @@ from .provenance import ManifestStore, make_run_key, software_versions, utc_now
 from .retention import RetentionResult, apply_retention
 from .selection import select_exposure, select_stage1_product
 from .stage3_association import Stage3Association, create_tso3_association
-from .workspace import Workspace
+from .workspace import Workspace, bind_exposure
 
 Discoverer = Callable[[Any], DiscoveryResult]
 ContextResolver = Callable[[str], str]
@@ -119,6 +119,7 @@ def download_selected(
 ) -> DownloadWorkflowResult:
     """Discover through the domain model and download exactly the configured product."""
     selected = _discover_selected(config, discoverer)
+    config = bind_exposure(config, selected)
     workspace = _workspace(config)
     workspace.create()
     manifest = ManifestStore(workspace.manifest, config.discovery.query.label)
@@ -178,6 +179,7 @@ def run_selected_stage1(
     implementation once per validated segment.
     """
     selected = _selected or _discover_selected(config, discoverer)
+    config = bind_exposure(config, selected)
     workspace = _workspace(config)
     workspace.create()
     manifest = ManifestStore(workspace.manifest, config.discovery.query.label)
@@ -400,6 +402,7 @@ def run_selected_through(
             context_resolver=context_resolver,
         )
     selected_exposure = _discover_selected_exposure(config, discoverer)
+    config = bind_exposure(config, selected_exposure)
     from .pipeline.stages import pipeline_path_for
 
     tso3_supported = "Tso3Pipeline" in pipeline_path_for(selected_exposure.exposure).classes
@@ -867,7 +870,11 @@ def _base_entry(
     exposure = selected.exposure
     product = selected.product
     entry = {
-        "scientific_target": config.discovery.query.target or selected.exposure.target_name,
+        "scientific_target": (
+            (config.workspace_metadata or {}).get("scientific_target")
+            if "scientific_target" in (config.workspace_metadata or {})
+            else config.discovery.query.target or selected.exposure.target_name
+        ),
         "selection": _selection_record(config),
         "scientific_dataset": dict(selected.dataset.identity),
         "exposure_identifier": exposure.exposure_id,
@@ -901,7 +908,11 @@ def _base_entry(
 def _stage3_base_entry(config: WriteConfig, selected: SelectedExposure) -> dict[str, Any]:
     """Provenance shared by a single-exposure TSO3 association/run."""
     entry = {
-        "scientific_target": config.discovery.query.target or selected.exposure.target_name,
+        "scientific_target": (
+            (config.workspace_metadata or {}).get("scientific_target")
+            if "scientific_target" in (config.workspace_metadata or {})
+            else config.discovery.query.target or selected.exposure.target_name
+        ),
         "selection": _selection_record(config),
         "scientific_dataset": dict(selected.dataset.identity),
         "exposure_identifier": selected.exposure.exposure_id,

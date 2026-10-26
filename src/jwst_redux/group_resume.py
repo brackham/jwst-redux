@@ -18,7 +18,8 @@ def group_checkpoint(config: WriteConfig, group: ReductionGroup) -> dict[str, An
     software = workflow.software_versions()
     return {
         "group_id": config.group_id,
-        "compatibility": dict(group.compatibility),
+        "compatibility": (config.workspace_metadata or {}).get("provenance_compatibility")
+        or dict(group.compatibility),
         "exposures": [e.exposure_id for e in group.exposures],
         "archive_inputs": [
             {"uri": p.uri, "filename": p.filename, "size_bytes": p.size_bytes}
@@ -148,7 +149,11 @@ def _legacy_completed_group(
             or "checkpoint_key" in old_group
             or old_group.get("group_id") != config.group_id
             or old_group.get("exposure_identifiers") != members
-            or old_group.get("compatibility") != dict(group.compatibility)
+            or old_group.get("compatibility")
+            != (
+                (config.workspace_metadata or {}).get("provenance_compatibility")
+                or dict(group.compatibility)
+            )
             or old_group.get("requested_crds_context") != config.crds_context
             or (crds_context is not None and old_group.get("crds_context") != crds_context)
         ):

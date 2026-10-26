@@ -123,18 +123,24 @@ def run_group_through(
         raise PipelineExecutionError(
             "Group spectroscopy selects both useful detectors; omit selection.detector."
         )
-    group_id = group_workspace_id(group, config.discovery.output_root.resolve())
-    config = replace(
-        config,
-        group_id=group_id,
-        resume_target_alias="0.0" if group_id != group_workspace_id(group) else None,
-    )
+    from .workspace import bind_group
+
+    config = bind_group(config, group)
+    if config.workspace_metadata.get("provenance_compatibility"):
+        group = replace(
+            group,
+            compatibility=tuple(config.workspace_metadata["provenance_compatibility"].items()),
+        )
     workspace = Workspace.for_config(config)
     workspace.create()
     manifest = ManifestStore(workspace.manifest, config.discovery.query.label)
     manifest.initialize()
     identity = {
-        "scientific_target": config.discovery.query.target or group.exposures[0].target_name,
+        "scientific_target": (
+            config.workspace_metadata.get("scientific_target")
+            if "scientific_target" in config.workspace_metadata
+            else config.discovery.query.target or group.exposures[0].target_name
+        ),
         "scientific_dataset": dict(dataset.identity),
         "group_id": config.group_id,
         "compatibility": dict(group.compatibility),
