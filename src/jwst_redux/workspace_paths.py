@@ -54,6 +54,11 @@ def slug(value: str) -> str:
 
 
 def target_label(exposures: tuple[Exposure, ...]) -> str | None:
+    name = display_target(exposures)
+    return slug(name) if name else None
+
+
+def display_target(exposures: tuple[Exposure, ...]) -> str | None:
     """Prefer consistent proposer names; conflicting labels yield an unlabeled observation."""
     for field in ("targprop", "targname", "target_name"):
         values = {
@@ -68,7 +73,7 @@ def target_label(exposures: tuple[Exposure, ...]) -> str | None:
         if len(values) > 1:
             return None
         if values:
-            return slug(next(iter(values))) or None
+            return next(iter(values))
     return None
 
 

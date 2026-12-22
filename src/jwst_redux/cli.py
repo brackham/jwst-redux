@@ -2,13 +2,15 @@
 
 from __future__ import annotations
 
+import time
 from enum import Enum
 from pathlib import Path
-from typing import Annotated
+from typing import TYPE_CHECKING, Annotated
 
 import typer
 from rich.console import Console
 from rich.table import Table
+from rich.text import Text
 
 from .batch import BatchWorkflowResult, PreparedBatch, prepare_batch, run_batch
 from .config import (
@@ -26,9 +28,8 @@ from .mast.query import DiscoveryResult, discover
 from .models import DatasetPlan, Product, ReductionPlan, ScienceDataset
 from .modes import FIXED_SLIT_MODE
 from .planning.resolver import make_reduction_plans
+from .progress import Activity, counted, report
 from .provenance import ManifestStore
-from .qa.local import LocalQABatch, prepare_local_fixedslit_qa
-from .qa.workflow import generate_qa
 from .retention import RetentionResult
 from .stage1 import (
     SegmentWorkflowResult,
@@ -38,9 +39,15 @@ from .stage1 import (
     download_selected,
     run_selected_through,
 )
+from .terminal import terminal_progress
+
+if TYPE_CHECKING:
+    from .qa.local import LocalQABatch
+    from .qa.workflow import QAResult
 
 app = typer.Typer(no_args_is_help=True, help="Retrieve and reduce JWST datasets reproducibly.")
 console = Console()
+NoProgress = Annotated[bool, typer.Option("--no-progress", help="Disable live terminal progress.")]
 
 
 class ThroughStage(str, Enum):
@@ -60,11 +67,13 @@ def _config(path: Path) -> dict:
 
 
 @app.command()
-def search(config: Path) -> None:
+def search(config: Path, no_progress: NoProgress = False) -> None:
     """Search MAST and report scientific datasets, exposures, and products."""
     try:
         discovery_config = load_discovery_config(config)
-        result = discover(discovery_config)
+        with terminal_progress(no_progress):
+            result = discover(discovery_config)
+            report(Activity("Preparing search summary", counted(len(result.datasets), "dataset")))
     except (JWSTReduxError, OSError, TypeError) as error:
         _abort(error)
     _print_search(discovery_config, result)
@@ -119,16 +128,14 @@ def migrate_workspaces(
 
 
 @app.command()
-def plan(config: Path) -> None:
+def plan(config: Path, no_progress: NoProgress = False) -> None:
     """Show what would be downloaded and which pipeline stages would run."""
     try:
         discovery_config = load_discovery_config(config)
         retention = load_retention_policy(config)
-        result = discover(discovery_config)
-        plans = make_reduction_plans(
-            discovery_config,
-            result.datasets,
-        )
+        with terminal_progress(no_progress):
+            result = discover(discovery_config)
+            plans = make_reduction_plans(discovery_config, result.datasets)
     except (JWSTReduxError, OSError, TypeError) as error:
         _abort(error)
     _print_plan(discovery_config, result, plans, retention=retention)
@@ -169,6 +176,7 @@ def run(
         "--overwrite",
         help="Redownload the raw input and rerun all requested stages.",
     ),
+    no_progress: NoProgress = False,
 ) -> None:
     """Run an explicit selected exposure, or all planned branches with ``--all``."""
     if all_branches:
@@ -178,28 +186,35 @@ def run(
                     "--through is not used with --all; every branch uses its planned endpoint."
                 )
             )
+        started = time.monotonic()
         try:
             batch_config = load_batch_config(config)
-            prepared = prepare_batch(batch_config)
+            with terminal_progress(no_progress, started=started):
+                prepared = prepare_batch(batch_config)
         except (JWSTReduxError, OSError, TypeError, ValueError) as error:
             _abort(error)
         _print_batch_summary(prepared)
-        result = run_batch(batch_config, prepared=prepared)
+        with terminal_progress(no_progress, started=started):
+            result = run_batch(batch_config, prepared=prepared)
         _print_batch_result(result)
         if result.failures:
             raise typer.Exit(code=1)
         return
     try:
         write_config = load_write_config(config)
-        result = run_selected_through(
-            write_config,
-            through=(through or ThroughStage.stage1).value,
-            overwrite=overwrite,
-        )
+        with terminal_progress(no_progress):
+            result = run_selected_through(
+                write_config,
+                through=(through or ThroughStage.stage1).value,
+                overwrite=overwrite,
+            )
+            report(Activity("Reduction complete"))
     except (JWSTReduxError, OSError, TypeError) as error:
         _abort(error)
     console.print(f"Selected: {write_config.selection.label}")
     pruned = set(result.retention.deleted_paths) if result.retention is not None else set()
+    if result.retention is None:
+        console.print("[green]Retained endpoint reused.[/]")
     for segment in result.segments:
         _print_segment_result(segment, pruned=pruned)
     if result.stage3 is not None:
@@ -214,6 +229,18 @@ def run(
         _print_retention_result(result.retention)
     log_path = result.segments[0].stage1.log_path if result.segments else result.stage3.log_path
     console.print(f"Manifest: {log_path.parent.parent / 'manifest.json'}")
+
+
+def generate_qa(
+    config: WriteConfig,
+    *,
+    stages: tuple[str, ...] = ("stage1", "stage2", "stage3"),
+    force: bool = False,
+) -> tuple[QAResult, ...]:
+    """Defer plotting imports until QA is requested, so discovery can start immediately."""
+    from .qa import workflow
+
+    return workflow.generate_qa(config, stages=stages, force=force)
 
 
 @app.command()
@@ -243,6 +270,8 @@ def qa(
                 )
                 == FIXED_SLIT_MODE
             ):
+                from .qa.local import prepare_local_fixedslit_qa
+
                 prepared = prepare_local_fixedslit_qa(batch_config)
             else:
                 prepared = prepare_batch(batch_config)
@@ -265,7 +294,7 @@ def qa(
         color = "green" if result.status in {"success", "skipped"} else "red"
         console.print(f"[{color}]QA {result.stage} {result.status}[/]: {result.input_paths[0]}")
         for output in result.outputs:
-            console.print(f"  {output}")
+            console.print(Text(f"  {output}"), soft_wrap=True)
         if result.status == "failed":
             console.print(f"[red]{result.manifest_entry.get('error', 'QA failed')}[/]")
         _print_qa_warnings(result.manifest_entry)
@@ -317,7 +346,7 @@ def _generate_batch_qa(
             _print_batch_qa_status(result.stage, result.status, branch.label, error=error)
             _print_qa_warnings(result.manifest_entry)
             for output in result.outputs:
-                console.print(f"  {output}")
+                console.print(Text(f"  {output}"), soft_wrap=True)
         for requested_stage in requested_stages:
             if requested_stage not in returned_stages:
                 _print_batch_qa_status(requested_stage, "unavailable", branch.label)
@@ -347,7 +376,11 @@ def _print_batch_qa_status(
 def _print_segment_result(
     result: SegmentWorkflowResult, *, pruned: set[Path] | None = None
 ) -> None:
-    console.print(f"[bold]Segment {result.stage1.selected.product.segment_number:03d}[/]")
+    product = result.stage1.selected.product
+    if product.segment_number is None:
+        console.print(f"[bold]Input {product.filename}[/]")
+    else:
+        console.print(f"[bold]Segment {product.segment_number:03d}[/]")
     _print_stage1_result(result.stage1, pruned=pruned)
     if result.stage2 is not None:
         _print_stage2_result(result.stage2, pruned=pruned)
@@ -380,6 +413,11 @@ def _print_stage2_result(result: Stage2WorkflowResult, *, pruned: set[Path] | No
     else:
         console.print(f"[green]Spec2Pipeline complete[/] in {result.elapsed_seconds:.1f} s")
     for output in result.outputs:
+        if result.selected.exposure.exposure_type == FIXED_SLIT_MODE[1]:
+            console.print(
+                f"  {output} ({_reported_output_size(output, result.manifest_entry, pruned)})"
+            )
+            continue
         role = (
             "future TSO3 association input"
             if output.name.endswith("_calints.fits")
@@ -502,9 +540,9 @@ def _print_plan(
     console.print(f"Retention: {retention}")
     reduction_count = sum(len(plan.reductions) for plan in plans)
     console.print(
-        f"{_counted(len(plans), _dataset_noun(result.datasets))} containing "
-        f"{_counted(len(result.exposures), 'exposure')}; "
-        + _counted(
+        f"{counted(len(plans), _dataset_noun(result.datasets))} containing "
+        f"{counted(len(result.exposures), 'exposure')}; "
+        + counted(
             reduction_count,
             "compatible reduction branch",
             "compatible reduction branches",
@@ -515,8 +553,8 @@ def _print_plan(
         console.print(f"\n[bold cyan]Dataset {dataset_number}: {_dataset_label(dataset)}[/]")
         console.print("Identity: " + _format_identity(dataset.identity))
         console.print(
-            f"{_counted(len(dataset.exposures), 'exposure')}; "
-            + _counted(
+            f"{counted(len(dataset.exposures), 'exposure')}; "
+            + counted(
                 len(dataset_plan.reductions),
                 "reduction branch",
                 "reduction branches",
@@ -580,15 +618,18 @@ def _print_batch_summary(prepared: PreparedBatch) -> None:
     console.print("[bold]Batch execution plan: planned endpoints[/]")
     console.print(f"Retention: {prepared.retention}")
     console.print(
-        f"{_counted(len(prepared.plans), _dataset_noun(prepared.discovery.datasets))} containing "
-        f"{_counted(len(prepared.discovery.exposures), 'exposure')} and "
-        f"{_counted(len(prepared.branches), 'execution branch')}."
+        f"{counted(len(prepared.plans), _dataset_noun(prepared.discovery.datasets))} containing "
+        f"{counted(len(prepared.discovery.exposures), 'exposure')} and "
+        f"{counted(len(prepared.branches), 'execution branch', 'execution branches')}."
     )
     table = Table(show_header=True, header_style="bold")
     table.add_column("Dataset / exposure")
-    table.add_column("Segments", justify="right")
+    table.add_column(
+        "Inputs" if any(b.config.group_id for b in prepared.branches) else "Segments",
+        justify="right",
+    )
     table.add_column("Planned pipeline path")
-    table.add_column("Action")
+    table.add_column("Planned action")
     for branch in prepared.branches:
         stages = " → ".join(stage.removesuffix("Pipeline") for stage in branch.pipeline_path)
         actions = ", ".join(
@@ -598,6 +639,7 @@ def _print_batch_summary(prepared: PreparedBatch) -> None:
     console.print(table)
     console.print(
         "[dim]No download or calibration starts until this summary has been printed. "
+        "Resume decisions are verified during execution. "
         "Batch policy is sequential; the configured failure policy controls later branches.[/]"
     )
 
@@ -605,14 +647,29 @@ def _print_batch_summary(prepared: PreparedBatch) -> None:
 def _print_batch_result(result: BatchWorkflowResult) -> None:
     for branch_result in result.branches:
         if branch_result.status == "success":
+            note = ""
+            if branch_result.workflow is not None and branch_result.calibration_reused:
+                note = " Calibration reused."
+                if branch_result.workflow.retention is None:
+                    note = " Retained endpoint reused."
             console.print(
                 f"[green]Completed[/] {branch_result.branch.label} "
-                f"through {branch_result.branch.endpoint}."
+                f"through {branch_result.branch.endpoint}.{note}"
             )
             if branch_result.workflow is not None and branch_result.workflow.retention is not None:
                 _print_retention_result(branch_result.workflow.retention)
         else:
-            console.print(f"[red]Failed[/] {branch_result.branch.label}: {branch_result.error}")
+            console.print(
+                "[red]Failed[/]", Text(f"{branch_result.branch.label}: {branch_result.error}")
+            )
+    total = len(result.prepared.branches)
+    completed = len(result.branches)
+    failed = len(result.failures)
+    reused = sum(branch.calibration_reused for branch in result.branches)
+    console.print(
+        f"{completed}/{total} branches complete · {completed - failed} succeeded "
+        f"({reused} reused) · {failed} failed · {total - completed} unattempted"
+    )
     if result.failures:
         console.print(
             f"[yellow]{len(result.failures)} branch failure(s) recorded; successful siblings "
@@ -623,14 +680,14 @@ def _print_batch_result(result: BatchWorkflowResult) -> None:
 def _search_summary(result: DiscoveryResult) -> str:
     sizes = _size_summary(result.products)
     return (
-        f"Total: {_counted(len(result.datasets), _dataset_noun(result.datasets))} containing "
-        f"{_counted(len(result.exposures), 'exposure')} and "
-        f"{_counted(len(result.products), '_uncal product')}, {sizes}"
+        f"Total: {counted(len(result.datasets), _dataset_noun(result.datasets))} containing "
+        f"{counted(len(result.exposures), 'exposure')} and "
+        f"{counted(len(result.products), '_uncal product')}, {sizes}"
     )
 
 
 def _product_summary(products: tuple[Product, ...], *, noun: str) -> str:
-    return f"Total: {_counted(len(products), noun)}, {_size_summary(products)}"
+    return f"Total: {counted(len(products), noun)}, {_size_summary(products)}"
 
 
 def _size_summary(products: tuple[Product, ...]) -> str:
@@ -686,11 +743,6 @@ def _dataset_noun(datasets: tuple[ScienceDataset, ...]) -> str:
     return labels.get((exposure.instrument, exposure.exposure_type), "science dataset")
 
 
-def _counted(count: int, singular: str, plural: str | None = None) -> str:
-    noun = singular if count == 1 else plural or f"{singular}s"
-    return f"{count} {noun}"
-
-
 def _show(value: object | None) -> str:
     if value is None:
         return "—"
@@ -700,5 +752,5 @@ def _show(value: object | None) -> str:
 
 
 def _abort(error: Exception) -> None:
-    Console(stderr=True).print(f"[bold red]Error:[/] {error}")
+    Console(stderr=True).print("[bold red]Error:[/]", Text(str(error)))
     raise typer.Exit(code=1)
