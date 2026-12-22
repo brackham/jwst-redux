@@ -72,6 +72,28 @@ time-series branch at TSO3. Existing isolated workspaces/manifests are reused. T
 continues after an independent branch failure, preserves successful siblings, returns nonzero at the
 end, and lets the next invocation resume incomplete work.
 
+### Terminal progress
+
+`progress.py` defines immutable workflow events. Use `report(Activity(...))` before blocking
+work and `report(Reused(...))` only after a successful reuse decision. `Branch` describes the
+current exposure or full group. `Member` identifies a segment or the actual science input to a
+nod association. An empty `Member()` returns to branch scope before association-wide operations.
+`observe(callback)` installs a context-local listener and restores the previous listener on exit.
+Library calls have no listener by default. Progress stays out of manifests and resume keys.
+
+`prepare_batch` checks possible reuse for the plan. Runtime checks decide what is actually
+reused. `run_batch` reports `BatchProgress` from the prepared branch count and each finished
+result. A successful branch counts as reused only when all its calibration stages were skipped,
+including the verified retained-endpoint path. QA and retention keep their own status.
+
+`terminal.py` owns the Rich display. The first archive activity renders synchronously. A
+four-hertz background refresh updates the spinner and monotonic timers while the caller blocks.
+The display uses the original stderr so archive redirection and the pipeline log tee never
+capture its frames. Diagnostic writes clear the live region and go to their original streams.
+The next refresh redraws the region. The same logging-handler redirection helper is used by
+the display and the nested pipeline tee. Wrappers report a non-interactive stream to suppress
+competing Astropy animation while retaining Astroquery's streaming download path.
+
 ### `workspace.py`
 Defines where raw, Stage 1, Stage 2, Stage 3, Stage-3 associations, logs, and manifests live. Each
 write workspace has a descriptor separating internal reduction identity from its readable path.

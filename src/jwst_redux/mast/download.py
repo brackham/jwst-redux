@@ -8,6 +8,7 @@ from typing import Protocol
 
 from ..exceptions import DownloadError
 from ..models import Product
+from ..progress import Activity, report
 from ..security import redact
 from .client import MastClient
 
@@ -39,6 +40,8 @@ def ensure_downloaded(
 
     partial = destination.with_name(f"{destination.name}.part")
     partial.unlink(missing_ok=True)
+    if product.suffix == "_uncal":
+        report(Activity("Downloading raw input", "MAST"))
     archive = downloader or MastClient()
     try:
         status, message, _ = archive.download_product(product.uri, partial)

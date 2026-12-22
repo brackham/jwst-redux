@@ -16,6 +16,7 @@ from ..models import (
 )
 from ..modes import observing_mode_for
 from ..pipeline.stages import pipeline_path_for
+from ..progress import Activity, counted, report
 from ..workspace import Workspace
 from .associations import build_compatible_groups
 
@@ -27,19 +28,22 @@ def make_reduction_plans(
     """Create dataset-level plans containing compatible exposure branches."""
     plans = []
     assigned = set()
-    for dataset in datasets:
+    report(Activity("Constructing reduction plans", counted(len(datasets), "dataset")))
+    for index, dataset in enumerate(datasets, 1):
+        position = f"Dataset {index}/{len(datasets)}"
+        report(Activity("Resolving compatible groups", position))
         groups = build_compatible_groups(dataset)
-        plans.append(
-            DatasetPlan(
-                dataset=dataset,
-                reductions=tuple(_plan_group(config, group) for group in groups),
-            )
-        )
+        reductions = []
+        for number, group in enumerate(groups, 1):
+            report(Activity("Resolving workspaces", f"{position}, group {number}/{len(groups)}"))
+            reductions.append(_plan_group(config, group))
+        plans.append(DatasetPlan(dataset=dataset, reductions=tuple(reductions)))
         for reduction in plans[-1].reductions:
             for directory in reduction.stages[0].output_dirs:
                 if directory in assigned:
                     raise PlanningError(f"Planned workspace collision: {directory.parent}")
                 assigned.add(directory)
+    report(Activity("Preparing reduction plan", counted(len(plans), "dataset")))
     return tuple(plans)
 
 

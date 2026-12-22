@@ -395,16 +395,23 @@ def _temporary_crds_context(context: str) -> Iterator[None]:
 def _tee_console(log_file: TextIO) -> Iterator[None]:
     stdout = _Tee(sys.stdout, log_file)
     stderr = _Tee(sys.stderr, log_file)
+    with redirect_console(stdout, stderr):
+        yield
+
+
+@contextmanager
+def redirect_console(stdout, stderr) -> Iterator[None]:
+    """Route both ordinary writes and logging through nestable terminal wrappers."""
     # Logging handlers may have bound stdout/stderr before redirection. Rebind
     # those streams, and restore handlers created by stpipe during this call so
     # they do not retain a closed log file on the next pipeline invocation.
     with redirect_stdout(stdout), redirect_stderr(stderr):
-        for handler in _console_handlers():
-            if handler.stream is stdout.terminal:
-                handler.setStream(stdout)
-            elif handler.stream is stderr.terminal:
-                handler.setStream(stderr)
         try:
+            for handler in _console_handlers():
+                if handler.stream is stdout.terminal:
+                    handler.setStream(stdout)
+                elif handler.stream is stderr.terminal:
+                    handler.setStream(stderr)
             yield
         finally:
             for handler in _console_handlers():

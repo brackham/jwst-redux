@@ -18,6 +18,7 @@ from .modes import observing_mode_for
 from .pipeline.runner import resolve_crds_context
 from .pipeline.workflow import execute_association
 from .planning.associations import build_compatible_groups
+from .progress import Activity, Branch, Member, Reused, report
 from .provenance import ManifestStore, software_versions, utc_now
 from .retention import apply_retention
 from .workspace import Workspace
@@ -101,6 +102,7 @@ def run_group_through(
     precede Stage 3 or retention. This keeps nod background dependencies intact.
     """
 
+    report(Activity("Resolving compatible group", config.selection.exposure_id))
     matches = [
         (dataset, group)
         for dataset in discovery.datasets
@@ -126,6 +128,8 @@ def run_group_through(
         )
     from .workspace import bind_group
 
+    report(Branch(group.exposures, through))
+    report(Activity("Resolving group workspace"))
     config = bind_group(config, group)
     if config.workspace_metadata.get("provenance_compatibility"):
         group = replace(
@@ -220,6 +224,7 @@ def _execute_group(
     associations = ()
     if through in {"stage2", "stage3"}:
         # Validate all archived dependencies before downloading science or resolving CRDS.
+        report(Activity("Preparing Stage 2 associations"))
         expected_rates = tuple(
             workspace.stage1 / p.filename.replace("_uncal.fits", "_rate.fits")
             for p in group.products
@@ -232,9 +237,11 @@ def _execute_group(
             downloader=downloader,
         )
     # Resolve once and share the same context across the entire group.
+    report(Activity("Resolving CRDS context"))
     context = (context_resolver or resolve_crds_context)(config.crds_context)
     manifest.update(group_run_id, {"crds_context": context})
     if through == "stage3" and config.retention == "final" and not (overwrite or config.overwrite):
+        report(Activity("Checking retained endpoint", mode.stage3_class))
         previous = completed_group(
             manifest, config, group, crds_context=context, associations=associations
         )
@@ -244,12 +251,14 @@ def _execute_group(
             and previous.get("retention_status") == "success"
         ):
             resumed = _resume_endpoint(manifest, previous, group_run_id, dataset, group, workspace)
+            report(Reused("Stage 3 endpoint"))
             _automatic_stage3_qa(config, manifest, group_run_id)
             return resumed
     stage1_results = []
-    for product in group.products:
+    for index, product in enumerate(group.products, 1):
         exposure = next(e for e in group.exposures if e.exposure_id == product.exposure_id)
         selected = SelectedProduct(dataset, exposure, product)
+        report(Member(selected, index, len(group.products)))
         stage1_results.append(
             run_selected_stage1(
                 _member_config(config, exposure),
@@ -260,6 +269,7 @@ def _execute_group(
                 _selected=selected,
             )
         )
+    report(Member())
     segments = [SegmentWorkflowResult(s) for s in stage1_results]
     stage2_results = []
     stage3 = None
@@ -270,6 +280,7 @@ def _execute_group(
         "stage3": (),
     }
     if through in {"stage2", "stage3"}:
+        report(Activity("Checking Stage 2 inputs"))
         rates = tuple(
             next(p for p in s.outputs if p.name.endswith(mode.stage2_input_suffix + ".fits"))
             for s in stage1_results
@@ -283,11 +294,12 @@ def _execute_group(
             for p, s in zip(rates, stage1_results, strict=True)
         }
         by_rate = dict(zip(rates, stage1_results, strict=True))
-        for association in associations:
+        for index, association in enumerate(associations, 1):
             record = association.record()
             science = next(m for m in record["members"] if m["exptype"] == "science")
             rate = (association.path.parent / science["expname"]).resolve()
             parent = by_rate[rate]
+            report(Member(parent.selected, index, len(associations)))
             base = _base_entry(
                 _member_config(config, parent.selected.exposure),
                 parent.selected,
@@ -326,6 +338,8 @@ def _execute_group(
                     result.manifest_entry,
                 )
             )
+        report(Member())
+        report(Activity("Checking calibrated products"))
         by_filename = {r.selected.product.filename: r for r in stage2_results}
         segments = [
             SegmentWorkflowResult(s, by_filename[s.selected.product.filename])
@@ -347,6 +361,7 @@ def _execute_group(
         readiness = Stage3Readiness(representative, cals, run_ids)
         stage_entries["stage2"] = tuple(r.manifest_entry for r in stage2_results)
         if through == "stage3":
+            report(Activity("Preparing Stage 3 association"))
             associations3 = generate_level3_associations(
                 cals, workspace.associations, mode.stage3_association_rule
             )
@@ -423,6 +438,7 @@ def _automatic_stage3_qa(config, manifest, group_run_id):
     """Record QA on this invocation, preserving every historical calibration entry."""
     if not config.qa_enabled:
         return True
+    report(Activity("Checking QA", "Stage 3"))
     from .qa.workflow import generate_qa
 
     try:

@@ -104,7 +104,7 @@ def test_qa_all_uses_prepared_branch_configs_and_skips_unavailable(
         (second_config, ("stage3",), True),
     ]
     assert "QA Stage 3 success: branch one" in result.stdout
-    assert "branch-one.png" in result.stdout
+    assert str(tmp_path / "branch-one.png") in result.stdout
     assert "QA Stage 3 unavailable: branch two" in result.stdout
 
 
@@ -167,7 +167,7 @@ def test_qa_all_continues_after_failure_and_exits_nonzero(monkeypatch, tmp_path:
     assert calls == [failed_config, successful_config]
     assert "QA Stage 3 failed: bad branch: synthetic plot failure" in result.stdout
     assert "QA Stage 3 success: good branch" in result.stdout
-    assert "successful-sibling.png" in result.stdout
+    assert str(tmp_path / "successful-sibling.png") in result.stdout
 
 
 def test_qa_all_continues_after_unexpected_branch_error(monkeypatch, tmp_path: Path) -> None:

@@ -3,6 +3,7 @@ from pathlib import Path
 from astropy.table import Table
 
 from jwst_redux.mast.client import MastClient
+from jwst_redux.progress import Activity, observe
 
 
 class FakeBackend:
@@ -59,6 +60,8 @@ def test_client_downloads_via_mast_backend_to_exact_path(tmp_path: Path) -> None
 
 
 def test_client_fetches_every_page_without_a_target_restriction():
+    events = []
+
     class PagedBackend(FakeBackend):
         def __init__(self):
             super().__init__()
@@ -67,10 +70,13 @@ def test_client_fetches_every_page_without_a_target_restriction():
         def query_criteria(self, **kwargs):
             assert "targname" not in kwargs
             self.offsets.append(kwargs["offset"])
+            if kwargs["offset"]:
+                assert events == [Activity("Retrieving MAST page 2", "5000 records so far")]
             end = min(kwargs["offset"] + kwargs["limit"], 5002)
             return Table({"fileSetName": [f"dataset-{i}" for i in range(kwargs["offset"], end)]})
 
     backend = PagedBackend()
-    records = MastClient(backend).query_exposures({"program": "11441"}, ("fileSetName",))
+    with observe(events.append):
+        records = MastClient(backend).query_exposures({"program": "11441"}, ("fileSetName",))
     assert len(records) == len({r["fileSetName"] for r in records}) == 5002
     assert backend.offsets == [0, 5000]
