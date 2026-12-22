@@ -3,6 +3,17 @@ from __future__ import annotations
 import pytest
 
 
+def pytest_configure(config: pytest.Config) -> None:
+    """Set test defaults before collection imports the CLI's Rich console."""
+    env = pytest.MonkeyPatch()
+    config.add_cleanup(env.undo)
+    # Authentication and interactive terminal tests supply their own settings.
+    for key in ("MAST_API_TOKEN", "FORCE_COLOR", "TTY_COMPATIBLE", "TTY_INTERACTIVE"):
+        env.delenv(key, raising=False)
+    env.setenv("COLUMNS", "80")
+    env.setenv("LINES", "24")
+
+
 @pytest.fixture
 def exposure_records() -> list[dict]:
     common = {

@@ -9,7 +9,7 @@ from astropy.io import fits
 from configobj import ConfigObj
 from jwst.pipeline import Spec2Pipeline
 from stdatamodels.jwst import datamodels
-from stpipe import Step
+from stpipe import Step, crds_client
 from test_stage2 import FakeDetector1, FakeDownloader, _arguments, _case
 
 from jwst_redux.exceptions import PipelineExecutionError
@@ -54,6 +54,8 @@ def official_spec2(monkeypatch):
     """
     calls = {"extract": 0, "photom": 0}
     monkeypatch.setattr(Step, "get_config_from_reference", classmethod(lambda *a, **k: ConfigObj()))
+    # Finalization logs the context even when no reference files were requested.
+    monkeypatch.setattr(crds_client, "get_context_used", lambda observatory: "jwst_test.pmap")
     monkeypatch.setattr(Spec2Pipeline, "prefetch", lambda *a: None)
     monkeypatch.setattr(Spec2Pipeline, "_step_verification", lambda *a: None)
     monkeypatch.setattr(Spec2Pipeline, "_process_niriss_soss", lambda self, data: data)

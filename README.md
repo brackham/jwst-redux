@@ -1,5 +1,7 @@
 # jwst-redux
 
+[![CI](https://github.com/brackham/jwst-redux/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/brackham/jwst-redux/actions/workflows/ci.yml)
+
 `jwst-redux` is a thin orchestration layer around MAST / `astroquery.mast` and the official
 STScI `jwst` calibration package.
 
@@ -172,15 +174,29 @@ retention behavior, and limits of older manifests without recorded hashes.
 
 ## Development
 
+The package requires Python 3.11 or newer. CI runs the full suite on Ubuntu with Python 3.11
+and 3.12. To reproduce the checks locally, use either version in a fresh virtual environment.
+
 ```bash
 git clone https://github.com/brackham/jwst-redux.git
 cd jwst-redux
-python3 -m venv .venv
+python3.12 -m venv .venv  # or python3.11
 source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -e ".[dev]"
-pytest
+python -m pip check
+python -m ruff check .
+python -m ruff format --check .
+MPLBACKEND=Agg python -m pytest
 ```
+
+After installation, the tests run offline with synthetic products and checked-in archive
+metadata. They require no MAST credentials, private configurations, CRDS cache, or science
+data. Tests exercise the official association and Spec2 machinery with local fixtures.
+
+Real-data validation is optional and separate from the test suite. The
+[quick start](#quick-start) queries MAST, and calibration can download science products
+and CRDS references. Review the plan and choose a separate output directory first.
 
 The project deliberately delegates calibration behavior to the official `jwst` pipelines. Changes
 to orchestration behavior should include tests and preserve resumability and provenance.
