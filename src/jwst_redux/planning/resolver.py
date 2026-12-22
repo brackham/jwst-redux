@@ -26,6 +26,7 @@ def make_reduction_plans(
 ) -> tuple[DatasetPlan, ...]:
     """Create dataset-level plans containing compatible exposure branches."""
     plans = []
+    assigned = set()
     for dataset in datasets:
         groups = build_compatible_groups(dataset)
         plans.append(
@@ -34,6 +35,11 @@ def make_reduction_plans(
                 reductions=tuple(_plan_group(config, group) for group in groups),
             )
         )
+        for reduction in plans[-1].reductions:
+            for directory in reduction.stages[0].output_dirs:
+                if directory in assigned:
+                    raise PlanningError(f"Planned workspace collision: {directory.parent}")
+                assigned.add(directory)
     return tuple(plans)
 
 
@@ -45,15 +51,14 @@ def _plan_group(config: DiscoveryConfig, group: ReductionGroup) -> ReductionPlan
         raise PlanningError(f"Group {group.group_id} contains incompatible pipeline paths.")
 
     detector = dict(group.compatibility).get("detector")
-    workspaces = {
-        e.exposure_id: Workspace.planned(
-            config.output_root,
-            group,
-            None if mode.execution_scope == "group" else e,
-            None if mode.execution_scope == "group" else detector,
-        )
-        for e in group.exposures
-    }
+    if mode.execution_scope == "group":
+        workspace = Workspace.planned(config.output_root, group)
+        workspaces = {e.exposure_id: workspace for e in group.exposures}
+    else:
+        workspaces = {
+            e.exposure_id: Workspace.planned(config.output_root, group, e, detector)
+            for e in group.exposures
+        }
     roots = tuple(dict.fromkeys(w.root for w in workspaces.values()))
     common_root = Path(commonpath(roots))
     raw_inputs = tuple(workspaces[p.exposure_id].raw / p.filename for p in group.products)

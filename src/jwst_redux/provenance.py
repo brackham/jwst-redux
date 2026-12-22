@@ -16,6 +16,7 @@ from . import __version__
 from .exceptions import JWSTReduxError
 from .file_identity import checksum, file_matches, record_file
 from .security import redact
+from .workspace_paths import DESCRIPTOR, atomic_json, read_json
 
 
 def utc_now() -> str:
@@ -47,9 +48,14 @@ class ManifestStore:
 
     def __init__(self, path: Path, scientific_target: str) -> None:
         self.path = path
-        if path.is_file() and (path.parent / "workspace.json").is_file():
-            scientific_target = json.loads(path.read_text())["scientific_target"]
         self.scientific_target = scientific_target
+
+    @classmethod
+    def for_workspace(cls, path: Path, query_label: str) -> ManifestStore:
+        """Preserve the historical query label after resolving a branch by native identity."""
+        if path.is_file():
+            query_label = read_json(path).get("scientific_target", query_label)
+        return cls(path, query_label)
 
     def initialize(self) -> None:
         if self.path.exists():
@@ -123,6 +129,26 @@ class ManifestStore:
             if "association" in required_fields:
                 old = entry.get("association", {})
                 current = required_fields["association"]
+                if "member_files" not in old and old.get("member_calints_paths"):
+                    # Earlier TSO3 records stored paths and upstream success IDs.
+                    # Require the exact ASN digest and all original dependencies.
+                    fields = (
+                        "path",
+                        "content_sha256",
+                        "product_name",
+                        "official_rule",
+                        "member_calints_paths",
+                        "upstream_stage2_run_ids",
+                    )
+                    if (
+                        not all(old.get(k) and old[k] == current.get(k) for k in fields)
+                        or checksum(Path(old["path"])) != old["content_sha256"]
+                        or current.get("source")
+                        or [r["path"] for r in current["member_files"]]
+                        != old["member_calints_paths"]
+                    ):
+                        continue
+                    old = {**current, **old}
                 if {k: v for k, v in old.items() if k != "member_files"} != {
                     k: v for k, v in current.items() if k != "member_files"
                 }:
@@ -249,11 +275,12 @@ class ManifestStore:
         return data
 
     def _write(self, data: dict[str, Any]) -> None:
-        temporary = self.path.with_name(f"{self.path.name}.tmp")
-        with temporary.open("w", encoding="utf-8") as handle:
-            json.dump(redact(data), handle, indent=2, sort_keys=True)
-            handle.write("\n")
-        temporary.replace(self.path)
+        descriptor = self.path.parent / DESCRIPTOR
+        if descriptor.is_file():
+            aliases = read_json(descriptor).get("target_aliases")
+            if aliases and aliases not in data.setdefault("target_alias_history", []):
+                data["target_alias_history"].append(aliases)
+        atomic_json(self.path, redact(data))
 
 
 def _distribution_version(package: str) -> str:

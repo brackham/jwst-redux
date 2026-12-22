@@ -122,7 +122,7 @@ def generate_qa(
 
         manifest = open_group_manifest(workspace.manifest)
     else:
-        manifest = ManifestStore(workspace.manifest, config.discovery.query.label)
+        manifest = ManifestStore.for_workspace(workspace.manifest, config.discovery.query.label)
     results: list[QAResult] = []
     for stage in stages:
         if _is_fixedslit(config):
@@ -313,6 +313,24 @@ def _generate_one(
     }
     manifest.append(entry)
     previous = None if force or input_error else manifest.successful_run(run_key)
+    if not previous and not force and not input_error:
+        # A relocation changes path-based keys. Match rebased records using the
+        # same upstream IDs, schema, plotting options and input identities.
+        previous = manifest.successful_entry(
+            "qa",
+            {
+                k: entry[k]
+                for k in (
+                    "stage",
+                    "qa_schema_version",
+                    "input_pipeline_products",
+                    "upstream_successful_run_ids",
+                    "plotting_parameters",
+                    "output_directory",
+                )
+            },
+            {},
+        )
     if previous is not None:
         manifest.update(
             run_id,

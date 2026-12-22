@@ -42,7 +42,7 @@ def apply_retention(
     first unlink, and deletion progress is persisted after each file.
     """
     workspace = Workspace.for_config(config)
-    manifest = ManifestStore(workspace.manifest, config.discovery.query.label)
+    manifest = ManifestStore.for_workspace(workspace.manifest, config.discovery.query.label)
     candidate_stages = {
         "stage1": (),
         "stage2": ("stage1",),

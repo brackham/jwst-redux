@@ -122,7 +122,7 @@ def download_selected(
     config = bind_exposure(config, selected)
     workspace = _workspace(config)
     workspace.create()
-    manifest = ManifestStore(workspace.manifest, config.discovery.query.label)
+    manifest = ManifestStore.for_workspace(workspace.manifest, config.discovery.query.label)
     manifest.initialize()
     run_id = str(uuid.uuid4())
     started = utc_now()
@@ -182,7 +182,7 @@ def run_selected_stage1(
     config = bind_exposure(config, selected)
     workspace = _workspace(config)
     workspace.create()
-    manifest = ManifestStore(workspace.manifest, config.discovery.query.label)
+    manifest = ManifestStore.for_workspace(workspace.manifest, config.discovery.query.label)
     manifest.initialize()
 
     run_id = str(uuid.uuid4())
@@ -411,6 +411,16 @@ def run_selected_through(
             "Selected exposure does not have a planned TSO3 endpoint: "
             f"{selected_exposure.exposure.exposure_id}."
         )
+    if through != "stage1" and config.retention == "final" and not (overwrite or config.overwrite):
+        from .exposure_resume import retained_exposure
+
+        resumed = retained_exposure(
+            config, selected_exposure, through, context_resolver or resolve_crds_context
+        )
+        if resumed is not None:
+            if config.qa_enabled:
+                _generate_qa_without_affecting_pipeline(config, (through,))
+            return resumed
     segment_results: list[SegmentWorkflowResult] = []
     qa_succeeded = True
     for product in selected_exposure.products:
@@ -536,12 +546,13 @@ def stage3_readiness(
 ) -> Stage3Readiness:
     """Resolve all intact Stage-2 `_calints` products for selected TSO3 execution."""
     selected = selected_exposure or _discover_selected_exposure(config, discoverer)
+    config = bind_exposure(config, selected)
     workspace = _workspace(config)
     if not workspace.manifest.is_file():
         raise PipelineExecutionError(
             f"Stage 3 is not ready: no manifest exists for {selected.exposure.exposure_id}."
         )
-    manifest = ManifestStore(workspace.manifest, config.discovery.query.label)
+    manifest = ManifestStore.for_workspace(workspace.manifest, config.discovery.query.label)
     calints_inputs: list[Path] = []
     run_ids: list[str] = []
     for product in selected.products:
@@ -582,7 +593,7 @@ def _run_selected_stage3(
 ) -> Stage3WorkflowResult:
     """Create/reuse one association and run TSO3 for the selected exposure only."""
     workspace = _workspace(config)
-    manifest = ManifestStore(workspace.manifest, config.discovery.query.label)
+    manifest = ManifestStore.for_workspace(workspace.manifest, config.discovery.query.label)
     selected = readiness.selected
     _validate_stage3_group(selected)
     for member in readiness.calints_inputs:
@@ -658,7 +669,7 @@ def _run_selected_stage2(
     pipeline: PipelineCallable | None,
 ) -> Stage2WorkflowResult:
     workspace = _workspace(config)
-    manifest = ManifestStore(workspace.manifest, config.discovery.query.label)
+    manifest = ManifestStore.for_workspace(workspace.manifest, config.discovery.query.label)
     resumed_from = stage1.manifest_entry.get("resumed_from_run_id")
     if isinstance(resumed_from, str):
         successful_stage1 = manifest.entry(resumed_from)

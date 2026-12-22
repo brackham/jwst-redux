@@ -177,10 +177,8 @@ def test_corrected_masked_name_reuses_legacy_workspace_and_stage2_products(tmp_p
             tuple(replace(e, target_name="Another target") for e in original.exposures)
         )
     )
-    assert (
-        prepare_batch(config, discoverer=lambda _: unrelated).branches[0].config.group_id
-        == branch.config.group_id
-    )  # Assigned paths follow native exposure identity even when a label changes.
+    with pytest.raises(PipelineExecutionError, match="Conflicting masked target"):
+        prepare_batch(config, discoverer=lambda _: unrelated)
     prepared = prepare_batch(config, discoverer=lambda _: corrected)
     assert prepared.branches[0].config.group_id == branch.config.group_id
 

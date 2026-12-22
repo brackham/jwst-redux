@@ -40,46 +40,47 @@ def group_workspace_id(group: ReductionGroup, output_root: Path | None = None) -
     root = output_root / "groups" / legacy
     if not (root / "manifest.json").is_file():
         return current
-    # A historical masked-value conversion turned missing names into 0.0.
-    # Reuse that workspace only when archive membership and the immutable raw
-    # FITS headers prove the corrected target and complete observing identity.
-    from astropy.io import fits
-
     manifest = json.loads((root / "manifest.json").read_text())
-    products = {p.uri: p for p in group.products}
-    compatible = dict(legacy_compatibility)
     for entry in reversed(manifest["runs"]):
-        if entry.get("operation") != "group" or entry.get("compatibility") != compatible:
-            continue
-        old_inputs = entry.get("archive_inputs", [])
-        if not old_inputs or any(item["uri"] not in products for item in old_inputs):
-            continue
-        for item in old_inputs:
-            product = products[item["uri"]]
-            path = root / "raw" / product.filename
-            if not path.is_file() or path.stat().st_size != item["size_bytes"]:
-                break
-            header = fits.getheader(path)
-            expected = {
-                "PROGRAM": compatible["program_id"],
-                "OBSERVTN": compatible["observation_id"],
-                "VISIT": compatible["visit_number"],
-                "GRATING": compatible["grating"],
-                "FILTER": compatible["filter"],
-                "FXD_SLIT": compatible["fixed_slit"],
-                "SUBARRAY": compatible["subarray"],
-            }
-            if any(str(header.get(key, "")).strip() != value for key, value in expected.items()):
-                break
-            target = (
-                str(header.get("TARGNAME") or "").strip()
-                or str(header.get("TARGPROP") or "").strip()
-            )
-            if target != dict(group.compatibility)["target_name"]:
-                break
-        else:
+        if entry.get("operation") == "group" and entry.get("compatibility") == dict(
+            legacy_compatibility
+        ):
+            verify_masked_target(root, group, entry)
             return legacy
     return current
+
+
+def verify_masked_target(root: Path, group: ReductionGroup, entry: dict) -> None:
+    """Require the original FITS proof even after adoption or relocation."""
+    from astropy.io import fits
+
+    from .workspace_paths import require_local, target_text
+
+    products = {p.uri: p for p in group.products}
+    compatible = dict(group.compatibility)
+    for item in entry["archive_inputs"]:
+        product = products.get(item["uri"])
+        if product is None or product.filename != item["filename"]:
+            raise PipelineExecutionError("Cannot verify masked target archive membership")
+        path = root / "raw" / product.filename
+        require_local(path)
+        if path.is_symlink() or path.stat().st_size != item["size_bytes"]:
+            raise PipelineExecutionError(f"Cannot verify masked target: {path}")
+        header = fits.getheader(path)
+        expected = {
+            "PROGRAM": compatible["program_id"],
+            "OBSERVTN": compatible["observation_id"],
+            "VISIT": compatible["visit_number"],
+            "GRATING": compatible["grating"],
+            "FILTER": compatible["filter"],
+            "FXD_SLIT": compatible["fixed_slit"],
+            "SUBARRAY": compatible["subarray"],
+        }
+        target = target_text(header.get("TARGNAME")) or target_text(header.get("TARGPROP"))
+        if target != compatible["target_name"] or any(
+            str(header.get(key, "")).strip() != value for key, value in expected.items()
+        ):
+            raise PipelineExecutionError(f"Conflicting masked target or FITS metadata: {path}")
 
 
 def run_group_through(
@@ -133,7 +134,7 @@ def run_group_through(
         )
     workspace = Workspace.for_config(config)
     workspace.create()
-    manifest = ManifestStore(workspace.manifest, config.discovery.query.label)
+    manifest = ManifestStore.for_workspace(workspace.manifest, config.discovery.query.label)
     manifest.initialize()
     identity = {
         "scientific_target": (

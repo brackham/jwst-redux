@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import json
-import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -17,7 +15,8 @@ from ..config import (
 from ..exceptions import JWSTReduxError, QAUnavailableError
 from ..modes import FIXED_SLIT_MODE
 from ..provenance import ManifestStore
-from ..workspace_paths import manifest_paths
+from ..workspace_paths import check_path, manifest_paths, read_json
+from ..workspace_records import native_visit
 
 
 @dataclass(frozen=True)
@@ -43,7 +42,7 @@ def open_group_manifest(path: Path) -> ManifestStore:
     ManifestStore still validates the schema and the original label on every read.
     """
     try:
-        return ManifestStore(path, json.loads(path.read_text())["scientific_target"])
+        return ManifestStore(path, read_json(path)["scientific_target"])
     except (OSError, ValueError, KeyError) as error:
         raise JWSTReduxError(f"Cannot read group manifest {path}: {error}") from error
 
@@ -57,11 +56,10 @@ def _candidate_manifests(root: Path, query: QueryConfig) -> list[Path]:
     """
     candidates = []
     for path in sorted(manifest_paths(root.resolve())):
-        match = re.fullmatch(
-            r"nirspec-nrs_fixedslit-(\d{5})-(\d{3})-(\d{3})-[0-9a-f]{16}", path.parent.name
-        )
-        if match:
-            program, observation, visit = match.groups()
+        check_path(root.resolve(), path)
+        prefix = native_visit(path)
+        if prefix:
+            program, observation, visit = prefix[:5], prefix[5:8], prefix[8:]
             if query.proposal_ids and not any(_same_id(program, p) for p in query.proposal_ids):
                 continue
             if query.observation_id and not _same_id(observation, query.observation_id):
@@ -110,9 +108,12 @@ def prepare_local_fixedslit_qa(config: BatchConfig) -> LocalQABatch:
         if query.filter and identity.get("filter") != query.filter:
             continue
         targets = query.archive_target_names or ((query.target,) if query.target else ())
-        if targets and str(identity.get("target_name", "")).casefold() not in {
-            t.casefold() for t in targets
-        }:
+        names = {str(identity.get("target_name", "")).casefold()}
+        if targets:
+            for snapshot in read_json(path).get("target_alias_history", []):
+                for aliases in snapshot.values():
+                    names.update(value.casefold() for value in aliases.values())
+        if targets and not names.intersection(t.casefold() for t in targets):
             continue
         exposures = entry.get("exposure_identifiers", [])
         if not exposures:

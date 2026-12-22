@@ -15,13 +15,20 @@ from typing import Any
 from .config import BatchConfig, ExposureSelectionConfig, WriteConfig, write_config_for_exposure
 from .mast.download import ProductDownloader
 from .mast.query import DiscoveryResult, discover
-from .models import DatasetPlan, Exposure, ReductionGroup, ReductionPlan, ScienceDataset
+from .models import (
+    DatasetPlan,
+    Exposure,
+    ReductionGroup,
+    ReductionPlan,
+    ScienceDataset,
+    SelectedExposure,
+)
 from .modes import observing_mode_for
 from .pipeline.runner import PipelineCallable
 from .planning.resolver import make_reduction_plans
 from .provenance import ManifestStore
 from .stage1 import ThroughWorkflowResult, run_selected_through
-from .workspace import Workspace
+from .workspace import Workspace, bind_exposure, bind_group
 
 Discoverer = Callable[[Any], DiscoveryResult]
 ContextResolver = Callable[[str], str]
@@ -96,9 +103,6 @@ def prepare_batch(config: BatchConfig, *, discoverer: Discoverer | None = None) 
                 detector = dict(reduction.group.compatibility).get("detector")
                 selection = _selection_for(dataset_plan.dataset, exposure, detector=detector)
                 write_config = write_config_for_exposure(config, selection)
-                from .models import SelectedExposure
-                from .workspace import bind_exposure, bind_group
-
                 if mode.execution_scope == "group":
                     write_config = bind_group(write_config, reduction.group)
                 else:
@@ -128,15 +132,6 @@ def prepare_batch(config: BatchConfig, *, discoverer: Discoverer | None = None) 
                         stage_actions=stage_actions,
                     )
                 )
-    assigned = {}
-    for branch in branches:
-        workspace = Workspace.for_config(branch.config)
-        identity = branch.config.workspace_metadata["identity"]
-        if workspace.root in assigned and assigned[workspace.root] != identity:
-            from .exceptions import PlanningError
-
-            raise PlanningError(f"Planned workspace collision; refusing to merge: {workspace.root}")
-        assigned[workspace.root] = identity
     return PreparedBatch(result, plans, tuple(branches), retention=config.retention)
 
 
@@ -215,7 +210,7 @@ def _stage_action(
     workspace = Workspace.for_config(config)
     if not workspace.manifest.is_file():
         return "run"
-    manifest = ManifestStore(workspace.manifest, config.discovery.query.label)
+    manifest = ManifestStore.for_workspace(workspace.manifest, config.discovery.query.label)
     if config.group_id is not None:
         from .group_resume import completed_group
 

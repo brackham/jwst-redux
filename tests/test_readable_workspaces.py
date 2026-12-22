@@ -16,6 +16,7 @@ from jwst_redux.planning.associations import build_compatible_groups
 from jwst_redux.workspace import Workspace
 from jwst_redux.workspace_paths import (
     identity_for,
+    identity_key,
     native_sequence,
     relative_path,
     target_label,
@@ -117,12 +118,14 @@ def test_changed_alias_keeps_assigned_location_and_internal_identity(tmp_path):
     assert next_branch.config.group_id == branch.config.group_id
 
 
-def test_new_activity_gets_separate_group_and_path(tmp_path):
+def test_independent_activity_gets_separate_group_and_path(tmp_path):
     config, result = fixedslit_case(tmp_path)
     originals = result.exposures
     extra = tuple(
         replace(
             e,
+            # The same display label alone cannot merge distinct science targets.
+            target_name="Independent target",
             exposure_id=e.exposure_id.replace("0310c", "0310d"),
             products=tuple(
                 replace(
@@ -139,6 +142,24 @@ def test_new_activity_gets_separate_group_and_path(tmp_path):
     combined = DiscoveryResult(build_science_datasets(originals + extra))
     prepared = prepare_batch(config, discoverer=lambda _: combined)
     assert len(prepared.branches) == 2
+    for branch in prepared.branches:
+        assert len(branch.reduction.group.exposures) == len(originals)
+    # With matching scientific compatibility the native activity must not
+    # partition the pool supplied to the official association machinery.
+    compatible = tuple(replace(e, target_name=originals[0].target_name) for e in extra)
+    expanded = DiscoveryResult(build_science_datasets(originals + compatible))
+    Workspace.for_config(
+        prepare_batch(config, discoverer=lambda _: result).branches[0].config
+    ).create()
+    joint = prepare_batch(config, discoverer=lambda _: expanded)
+    assert len(joint.branches) == 1
+    assert len(joint.branches[0].reduction.group.exposures) == 2 * len(originals)
+    enlarged = Workspace.for_config(joint.branches[0].config)
+    assert enlarged.root.name == "seq0310c"
+    enlarged.create()
+    updated = json.loads((enlarged.root / "workspace.json").read_text())
+    assert updated["reduction_id"] == identity_key(updated["identity"])
+    assert len(updated["identity"]["exposures"]) == 2 * len(originals)
     assert len({b.config.group_id for b in prepared.branches}) == 2
     assert len({Workspace.for_config(b.config).root for b in prepared.branches}) == 2
 
@@ -252,3 +273,70 @@ def test_program_named_root_avoids_duplicate_program_directory(tmp_path):
     assert workspace.root.relative_to(root).parts[0].startswith("obs006-")
     workspace.create()
     assert Workspace.planned(root, group).root == workspace.root
+
+
+def test_reobservations_and_both_high_resolution_slits(tmp_path):
+    config, original = fixedslit_case(tmp_path, grating="G235H")
+    exposures = []
+    for obs in ("103", "203"):
+        for activity, slit in (("03106", "S200A1"), ("03107", "S200A2")):
+            for e in original.exposures:
+                identifier = f"jw11441{obs}001_{activity}_{e.exposure_id[-5:]}"
+                exposures.append(
+                    replace(
+                        e,
+                        program_id="11441",
+                        observation_id=obs,
+                        visit_id=identifier[2:13],
+                        exposure_id=identifier,
+                        fixed_slit=slit,
+                        subarray="ALLSLITS",
+                        target_name="TIC101124928",
+                        metadata={"targprop": "TIC101124928"},
+                        products=tuple(
+                            replace(
+                                p,
+                                exposure_id=identifier,
+                                filename=p.filename.replace(e.exposure_id, identifier),
+                                uri=p.uri.replace(e.exposure_id, identifier),
+                            )
+                            for p in e.products
+                        ),
+                    )
+                )
+    discovery = DiscoveryResult(build_science_datasets(exposures))
+    branches = prepare_batch(config, discoverer=lambda _: discovery).branches
+    assert len(branches) == 4
+    workspaces = [Workspace.for_config(b.config) for b in branches]
+    assert {w.root.parts[-5] for w in workspaces} == {"obs103-tic101124928", "obs203-tic101124928"}
+    assert {w.root.parent.name for w in workspaces} == {
+        "g235h-f170lp-s200a1",
+        "g235h-f170lp-s200a2",
+    }
+    for w in workspaces:
+        identity = w.metadata["identity"]
+        assert len(identity["exposures"]) == 3
+        assert len(identity["products"]) == 6
+        assert {name.split("_")[-2] for name in identity["products"]} == {"nrs1", "nrs2"}
+    assert len({w.root for w in workspaces}) == 4
+
+
+def test_display_filter_does_not_collapse_numeric_archive_targets(tmp_path):
+    from jwst_redux.mast.query import normalize_exposure
+
+    _, result = fixedslit_case(tmp_path)
+    first, second = result.exposures[:2]
+    exposures = tuple(
+        replace(
+            e,
+            target_name=normalize_exposure({**e.metadata, "targname": number}).target_name,
+            metadata={"targname": number},
+        )
+        for e, number in zip((first, second), ("123", "456"), strict=True)
+    )
+    groups = build_compatible_groups(build_science_datasets(exposures)[0])
+    assert len(groups) == 2
+    assert all(target_label(g.exposures) is None for g in groups)
+    assert {relative_path(g).name for g in groups} == {"seq0310c", "seq0310c-exp00002"}
+    unrelated = replace(first, metadata={"targprop": "星", "targname": "Star-A"})
+    assert target_label((unrelated,)) == "star-a"
