@@ -58,8 +58,8 @@ Stage-2 run IDs; actual TSO3 outputs are captured rather than assumed.
 execution scope. Association pipelines share the manifest executor in `pipeline/workflow.py`
 and the Stage-3 runner in `pipeline/runner.py`. Fixed-slit group execution resolves archived
 Level-2 members before downloading science, runs all Stage 1 inputs before Spec2, and finishes
-Spec3 before group-level retention. Groups use the readable native hierarchy described in [workspaces.md](workspaces.md); legacy
-`output.root/groups/` locations remain reusable in place.
+Spec3 before group-level retention. New groups use the [native hierarchy](workspaces.md).
+Existing groups under `output.root/groups/` remain reusable in place.
 
 ### Batch orchestration
 
@@ -75,9 +75,9 @@ end, and lets the next invocation resume incomplete work.
 ### `workspace.py`
 Defines where raw, Stage 1, Stage 2, Stage 3, Stage-3 associations, logs, and manifests live. Each
 write workspace has a descriptor separating internal reduction identity from its readable path.
-`workspace_paths.py` resolves program/observation/visit/mode/optical/sequence locations without writes,
-and finds prior assignments independently of descriptive aliases. SOSS/BOTS retain per-exposure
-workspaces; Fixed Slit retains group association scope. Discovery/planning, explicit downloads,
+`workspace_paths.py` derives a proposed location without writes. `workspace_records.py` checks
+the membership and history of existing locations independently of descriptive aliases. SOSS and
+BOTS use per-exposure workspaces. Fixed Slit uses a workspace per compatible group. Discovery/planning, explicit downloads,
 batch execution, retention, QA and resume all resolve the same location. Plans include actual
 per-branch input/output directories. `migration.py` handles explicitly authorized, journaled legacy
 relocation or in-place adoption. See [naming and recovery](workspaces.md).
@@ -153,16 +153,20 @@ receipt. See [resume behavior](resume.md) for legacy limits and retention checks
 
 ## Workspace reference audit
 
-The former compatibility digest in `group_workflow.group_workspace_id` remains for historical
-masked-target lookup only. Native program/observation/visit/activity plus exposure/product membership
-and optical compatibility provide the readable location and full internal identity. The old hash
+The former compatibility digest in `group_workflow.group_workspace_id` remains available
+for historical callers. Runtime lookup checks recorded membership and compatibility.
+Native program, observation, visit and activity identifiers distinguish branches. The internal
+identity also records the exposure and product membership and optical configuration. The old hash
 encoded target aliases and omitted explicit membership, so it was neither a stable descriptive label
 nor sufficient scientific identity. Historical group IDs and selection `workspace_name` fields remain
 provenance identifiers, independent of the directory basename.
 
-All runtime paths originate from `Workspace`; downloads, stage executors, association directories,
-logs, retention and QA retain their relative subfolders. Batch and standalone planning resolve those
+Each `ObservingMode` specifies the workspace label and optical fields alongside its existing
+compatibility fields and execution scope. Activity labels never split an association pool.
+
+Runtime paths originate from `Workspace`. Downloads, stage executors, associations, logs,
+retention and QA retain their relative subfolders. Batch and standalone planning resolve those
 same assignments. Local Fixed Slit QA finds both layouts and reads group IDs from manifest entries.
-Manifest absolute paths and relative association members are the relocation boundary: only manifests
-are rebased, with original bytes retained, so association content hashes and dependency checks survive.
+Relocation rebases absolute paths in the manifest and preserves the original manifest bytes.
+Relative association members remain valid, preserving association hashes and dependency checks.
 File identity verification keeps the existing timestamp/checksum and legacy-retention rules.

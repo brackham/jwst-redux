@@ -1,134 +1,161 @@
 # Readable workspaces
 
-New downloads/reductions use this hierarchy below `output.root`:
+Use `jwst-redux plan CONFIG.yaml` to see the workspace for each reduction branch
+before downloading data. Existing reductions stay in place. To inspect a local
+output root without querying MAST or running calibration, use
 
-```text
-go11441/obs007-tic49871464/visit001/nirspec-fixedslit/g140h-f100lp-s200a1/seq03102/
-  workspace.json
-  manifest.json
-  raw/
-  stage1/
-  stage2/associations/
-  stage3/associations/
-  logs/
+```bash
+jwst-redux migrate-workspaces /path/to/output-root
 ```
 
-Other examples (configuration/exposure metadata determines the actual values):
+This prints JSON to standard output. It does not write a descriptor, alter
+a manifest, download an association or compute checksums.
+
+## How to find a reduction
+
+The first three levels identify the JWST program, observation and visit.
+The remaining levels distinguish the observing mode, compatible instrument
+configuration and the branch that `jwst-redux` processes together.
 
 ```text
 go5799/obs001-toi-3884/visit001/niriss-soss/clear-gr700xd-substrip256/exp00001-seq04101/
-go5863/obs002-toi-3884b/visit001/nirspec-bots/g395h-f290lp-sub2048-nrs1/exp00001-seq03101/
-go5863/obs002-toi-3884b/visit001/nirspec-bots/g395h-f290lp-sub2048-nrs2/exp00001-seq03101/
-go11441/obs203-tic101124928/visit001/nirspec-fixedslit/g395h-f290lp-s200a2/seq03107/
+go5799/obs003-toi-3884/visit001/nirspec-bots/g395h-f290lp-sub2048-nrs1/exp00001-seq04101/
+go5799/obs003-toi-3884/visit001/nirspec-bots/g395h-f290lp-sub2048-nrs2/exp00001-seq04101/
+go11441/obs007-tic49871464/visit001/nirspec-fixedslit/g140h-f100lp-s200a1/seq03102/
+go11441/obs007-tic49871464/visit001/nirspec-fixedslit/g235h-f170lp-s200a2/seq03106/
 ```
 
-`stageN/qa/` remains the QA location. Native FITS filenames are unchanged. An output root already named `go11441`
-supplies that program directory, so its observations appear directly below it.
-Use a shared parent as the output root for multi-program collections. Changing
-`output.root` does not automatically search another root for old products.
+Examples are relative to `output.root`. If that directory is already named
+`go11441`, its observations start directly below it. Use a shared parent for
+multiple programs. A change to `output.root` does not search other roots.
 
-## Names and identity
+| Mode | Configuration and branch |
+| --- | --- |
+| NIRISS/SOSS | Optical elements (filter and pupil), subarray and exposure. Segments of one exposure stay together. |
+| NIRSpec/BOTS | Grating, filter, subarray, detector and exposure. Each useful detector has its own calibration and TSO3 association. |
+| NIRSpec Fixed Slit | Grating, filter, primary slit and subarray. Compatible nods and useful detectors share one workspace. The archived Level 2 assignments determine backgrounds. |
 
-Program numbers are decimal (`go5799`); observation and visit numbers retain at least
-three digits. Labels are lowercase ASCII with punctuation/whitespace replaced by
-hyphens, at most 64 characters per descriptive component. A consistent, usable
-`TARGPROP` proposer name takes precedence over `TARGNAME`; the normalized archive
-name is the final fallback. Blank, masked, numeric fill values and common null
-placeholders are ignored. Conflicting names at the preferred available level omit
-the target label. With no usable label the directory is simply `obs007`.
-Target labels never establish scientific identity.
+`FULL` and `ALLSLITS` are implicit. `exp` uses the five-digit exposure number.
+`seq` uses the visit group, parallel sequence and base-36 activity from the
+[STScI filename specification](https://jwst-pipeline.readthedocs.io/en/latest/jwst/data_products/file_naming.html).
+For a group, the first native exposure in sorted order anchors its initial
+name. When it starts later than exposure 00001, its number distinguishes
+branches in the same sequence, for example `seq0310c-exp00002`.
+An activity number imposes no additional constraint on official association
+membership. See the [Fixed Slit association policy](fixedslit.md#association-policy).
 
-Optical names show SOSS filter/pupil, or NIRSpec grating/filter/slit. Nonstandard
-subarrays are included; `FULL` and the usual Fixed Slit `ALLSLITS` are implicit.
-BOTS includes its independent detector branch; Fixed Slit keeps the official
-multi-detector association together. The `seq` component contains the native
-visit-group, parallel-sequence and activity characters (`ggsaa`), including base-36
-activities. See the [official filename specification](https://jwst-pipeline.readthedocs.io/en/latest/jwst/data_products/file_naming.html).
-Fixed Slit groups are partitioned by native activity as well as compatibility.
-An archived association requiring members outside that group still fails closed;
-the application never invents background assignments.
+Each branch contains `raw/`, `stage1/`, `stage2/`, `stage3/`, `logs/`,
+`manifest.json` and, after assignment, `workspace.json`. Look under the
+relevant stage for `associations/` and `qa/`. Official FITS filenames stay
+unchanged. Updated associations can produce new outputs under `revisions/`
+while preserving earlier completed products.
 
-`workspace.json` records the full internal reduction identity, an internal digest,
-the assigned readable path, and historical provenance labels/IDs where applicable.
-The identity includes mode/compatibility, official exposure membership, product
-filenames and detector scope, excluding target aliases. Digests are bookkeeping;
-they do not appear in ordinary workspace paths. Association roles, archive
-revisions, parameters, CRDS context and software are checked separately by the
-existing pipeline resume machinery.
+## Names, identity and resume
 
-Once assigned, paths survive target-alias changes. A compatible Fixed Slit group
-can gain nods within the same native sequence: it reuses its location and existing
-per-file successes while rechecking the complete updated association membership.
-A subset query cannot silently replace a larger assigned group. Reobservations in
-another observation (e.g. 103 versus 203), visits, activities, optical paths,
-subarrays and BOTS detectors remain separate. Ambiguous duplicate claims and
-unresolved readable-name collisions fail with an error instead of merging.
+The program is decimal. Observation and visit numbers have three digits.
+A usable proposer name (`TARGPROP`) takes precedence over `TARGNAME` and
+then the normalized archive label. Blank, masked, numeric-only and common
+placeholder values are ignored. Conflicts at the preferred level omit the
+label. Labels use lowercase ASCII letters, digits and hyphens, up to 64
+characters. With no usable name, the directory is simply `obs007`.
 
-## Existing data: preview, adopt or relocate
+A target may recur in several observations. For example, observations 103
+and 203 remain distinct even with the same target name. The descriptor
+records the assigned path, scope, native exposure IDs, product filenames,
+detector and compatibility fields. The internal digest follows that
+membership. Historical group IDs, selectors and original manifest labels
+remain available for matching prior runs. New writes record usable target
+aliases in the manifest. An alias change alone never renames an assignment.
+There is no automatic relabeling command. Keep the assigned name to preserve
+recorded paths.
 
-Existing hash-named groups and exposure workspaces are located from their recorded
-native identity, compatibility and archive membership, not target labels or sizes
-alone. Ordinary runs reuse them **in place** and add a descriptor when writing.
-No automatic relocation occurs. Historical masked-name repairs retain the existing
-FITS-header validation before accepting that particular legacy alias.
+An expanded compatible group keeps its location and rechecks the full
+association. Affected downstream stages run again. Intact per-file work
+remains reusable. Conflicting claims, incompatible metadata and attempts to
+replace a group with a subset stop planning. If two assignments would share
+a path, inspect their recorded membership before proceeding.
 
-These local commands do not query MAST, resolve CRDS, or launch calibration:
+With `retention: final`, a matching completed endpoint can resume using the
+retention record and successful upstream run identities. Changing the
+endpoint, membership, parameters, software or CRDS context can require
+regenerating deleted intermediates. See [file integrity and resume](resume.md).
+
+## Preview, adopt or relocate
+
+Run the preview on the **same output root used for reduction**, including
+any program directory in that setting. Inspect each entry's `old_path`,
+`new_path`, native `identity`, `group_id`, file and cloud-only counts, proposed
+operation, `can_adopt` and `issues`. A blocked entry can lack a mapping when
+its manifest or required FITS metadata is unavailable. A preview does not
+certify file integrity. Review the JSON even when the command exits successfully.
+
+Fixed Slit previews read manifests and directory metadata. An older exposure
+manifest can require a locally available raw FITS primary header. The tool
+checks macOS File Provider's dataless flag before opening a file. Other
+providers may expose remote files as ordinary files. Check local availability
+and synchronization before proceeding.
+
+Stop reducers and QA writers, let synchronization finish and keep an independent
+backup. Choose one of the following **write operations**.
 
 ```bash
-# Read-only report; paths, recorded membership and destination collisions.
-jwst-redux migrate-workspaces /path/to/output-root
-
-# Explicitly record assignments at their current locations; no moves.
+# Record validated identities in place. Keep all existing directory names.
 jwst-redux migrate-workspaces /path/to/output-root --adopt
 
-# Separate explicit authorization to relocate validated workspaces.
+# Move validated legacy directories and update their recorded paths.
 jwst-redux migrate-workspaces /path/to/output-root --apply
 ```
 
-Stop all reducers/QA writers using this root before adoption or relocation. For
-Google Drive, allow synchronization to settle and retain a backup first. Preview
-of Fixed Slit groups reads manifests and directory metadata, without reading
-science pixels or hydrating archive association files. Older exposure manifests
-may require a raw FITS header to recover metadata, which a File Provider can
-hydrate. Unsupported/incomplete provenance is reported for manual investigation;
-leaving such a workspace in place preserves the existing legacy resume route.
+Adoption only adds a missing descriptor. It can work with offline products
+when the identity evidence is local. It does not certify contents or repair
+broken references. You can relocate an adopted workspace later. A manifest
+at the output root itself can only be adopted. Resolve ambiguous or unavailable
+identities before either write operation. The commands operate on the whole
+root. One blocked identity can prevent adoption of otherwise eligible entries.
 
-Preview checks recorded association member paths; `--apply` additionally inspects
-all association documents and symlinks, verifies available historical file
-identities, and hashes every transferred file. This can hydrate cloud-only files
-and take substantial time. A changed timestamp alone does not invalidate a
-recorded SHA-256. A changed legacy timestamp without trustworthy earlier checksum
-evidence blocks relocation; use in-place adoption or the trusted-baseline process
-in [resume.md](resume.md). Adoption does not bless changed scientific contents.
+Relocation requires local files. Resolve reported conflicts, locks, partial
+transfers, symlinks, missing products or external paths first. If absolute
+science paths refer to a former storage root, restore the original layout
+from a trusted backup or investigate separately. The tool cannot infer
+which copy is authoritative. A changed timestamp can be verified against
+an earlier SHA-256. A timestamp change without sufficient historical evidence
+can block the move. See [legacy checksum import](resume.md#older-manifests).
 
-Relocation uses a same-filesystem, exclusive directory rename (macOS/Linux with
-filesystem support), with no copy/delete fallback and no compatibility symlinks.
-It never overwrites, merges or deletes a destination. Absolute association member
-paths or symlinked content require in-place adoption. Association JSON, FITS,
-logs and recorded checksums retain their bytes. Absolute workspace paths in the
-manifest are rebased; the original manifest is kept verbatim as
-`.manifest-before-relocation.json` and inside the migration journal. Run IDs,
-run keys, timestamps and checksum values remain historical. Logs and FITS-embedded
-provenance can still mention the old location.
+Before each move, the tool verifies recorded file identities, validates official
+association documents and their members, checks cached archive associations
+against recorded digests and hashes every transferred file.
+A move uses an exclusive same-filesystem directory rename on supported
+macOS and Linux filesystems. There is no copy/delete fallback, merge,
+overwrite of a destination or compatibility symlink. Advisory locks cannot
+coordinate every cloud client. Keep other writers stopped throughout.
 
-## Interruption recovery
+FITS, association and log bytes stay unchanged. Manifest paths within the old
+workspace are rebased. The original manifest is retained verbatim in
+`.manifest-before-relocation.json` and in the journal. Historical run keys,
+IDs, timestamps and checksums are preserved. Logs, generated QA reports and
+FITS-embedded history can still mention the old location.
 
-Each move first saves a journal under `output.root/.workspace-migrations/` with
-source/destination, the original manifest, assignment and byte-transfer inventory.
-Until it is marked complete, normal workspace creation is blocked for that move.
-Rerun the **same** `migrate-workspaces ROOT --apply` command. It recognizes whether
-the rename already happened, verifies bytes, finishes manifest rebasing and writes
-the descriptor. Successfully completed earlier moves are left alone.
+## Recovery and rollback
 
-Do not remove a pending journal or manually combine directories. If both source
-and destination exist, recovery stops. Preserve both and the journal, inspect the
-recorded paths/inventory, and restore the unexpected directory from backup or move
-it aside before retrying. If neither exists, restore the journal's source tree
-from backup before retrying. If a file/manifest changed during interruption, recover
-the prepared version from backup; the tool refuses to guess which contents to use.
-If the exclusive rename is unsupported and the entire source is still in place
-with no destination, `--adopt` explicitly cancels that unstarted move and records
-the assignment in place; the cancelled journal remains as an audit. Once the
-rename has happened, finish with `--apply` before adopting. The journal and
-original manifest provide the information needed for manual rollback, but
-automatic rollback/cross-filesystem transfers are not implemented.
+Each move is journaled separately under `output.root/.workspace-migrations/`.
+A later failure can leave earlier moves complete. Rerun the preview, then
+repeat the same `--apply` command. It checks the prepared inventory and
+whether the rename occurred before finishing the manifest and descriptor.
+Normal workspace writes are blocked for a pending move. A completed move
+is skipped on retry.
+
+- If an exclusive rename failed and the prepared source is intact with no
+  destination, `--adopt` can cancel the unstarted move and record the assignment
+  in place. The cancelled journal remains available.
+- If both directories exist, preserve both and the journal. Identify the
+  unexpected directory and move it aside only after verifying your backup.
+  If neither exists, restore the prepared source from backup.
+- If contents changed, recover the prepared version before retrying. If the
+  rename already happened, finish with `--apply` before attempting adoption.
+
+There is no automatic rollback. To undo a completed move before any further
+processing, stop writers, preserve the current tree and journal, and restore
+the pre-migration directory and manifest from backup at the recorded old
+path. Keep the relocated tree outside the active output root to avoid
+duplicate claims. If newer work exists, preserve it separately and reconcile
+its provenance before restoring an older manifest. Preview again before use.

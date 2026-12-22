@@ -168,15 +168,15 @@ pytest
 The project deliberately delegates calibration behavior to the official `jwst` pipelines. Changes
 to orchestration behavior should include tests and preserve resumability and provenance.
 
-## License
-
-`jwst-redux` is available under the [MIT License](LICENSE).
-
 ## Workspace organization
 
 New workspaces use native program/observation/visit directories with readable target,
 mode and optical labels, for example
 `go11441/obs007-tic49871464/visit001/nirspec-fixedslit/g140h-f100lp-s200a1/seq03102/`.
 Existing reductions continue to resume in place. Preview optional migration with
-`jwst-redux migrate-workspaces /path/to/output-root`; relocating requires the
-separate `--apply` action. See [naming, adoption and recovery](docs/workspaces.md).
+`jwst-redux migrate-workspaces /path/to/output-root`. Relocation requires an
+explicit `--apply` action. See [naming, adoption and recovery](docs/workspaces.md).
+
+## License
+
+`jwst-redux` is available under the [MIT License](LICENSE).
