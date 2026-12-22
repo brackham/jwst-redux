@@ -104,7 +104,7 @@ def migrate_workspaces(
         items = migrate(root, adopt=adopt) if apply or adopt else preview(root)
     except (JWSTReduxError, OSError, ValueError, KeyError, TypeError) as error:
         _abort(error)
-    console.print_json(
+    typer.echo(
         json.dumps(
             {
                 "action": "adopt" if adopt else "apply" if apply else "dry-run",
@@ -112,7 +112,8 @@ def migrate_workspaces(
                     item.record("write identity descriptor in place" if adopt else None)
                     for item in items
                 ],
-            }
+            },
+            indent=2,
         )
     )
 
