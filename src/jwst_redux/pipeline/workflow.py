@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 from ..exceptions import JWSTReduxError, PipelineExecutionError
+from ..progress import Activity, Reused, report
 from ..provenance import ManifestStore, make_run_key, software_versions, utc_now
 from .runner import PipelineCallable, pipeline_log_summary, run_spec2, run_stage3
 
@@ -39,6 +40,8 @@ def execute_association(
     resume_target_alias: str | None = None,
 ) -> RecordedResult:
     """Resume intact matching success, or record an official association invocation."""
+    stage = f"Stage {operation[-1]}"
+    report(Activity(f"Checking {stage} association", pipeline_name))
     identity = {
         **identity,
         "association": {
@@ -121,6 +124,7 @@ def execute_association(
                 "pipeline_configuration": previous.get("pipeline_configuration"),
             },
         )
+        report(Reused(stage))
         return RecordedResult(
             "skipped",
             tuple(Path(r["path"]) for r in outputs),
@@ -146,6 +150,7 @@ def execute_association(
         output_dir = output_dir / "revisions" / revision
         output_dir.mkdir(parents=True, exist_ok=True)
     manifest.update(run_id, {"output_dir": str(output_dir)})
+    report(Activity(stage, pipeline_name))
     started = time.monotonic()
     try:
         if operation == "stage2":

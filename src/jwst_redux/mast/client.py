@@ -9,10 +9,10 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from typing import Any, Protocol
 
-from astroquery.mast import MastMissions
 from numpy.ma import is_masked
 
 from ..exceptions import ArchiveQueryError
+from ..progress import Activity, report
 from ..security import redact
 
 
@@ -35,7 +35,12 @@ class MastClient:
     """Expose MAST query results as plain records and never download data."""
 
     def __init__(self, backend: MissionsBackend | None = None) -> None:
-        self._backend = backend or self._request(MastMissions, mission="jwst")
+        if backend is None:
+            # Let the CLI show the query before initializing the archive stack.
+            from astroquery.mast import MastMissions
+
+            backend = self._request(MastMissions, mission="jwst")
+        self._backend = backend
         if os.environ.get("MAST_API_TOKEN"):
             self._request(
                 self._backend.login, token=os.environ["MAST_API_TOKEN"], store_token=False
@@ -49,6 +54,13 @@ class MastClient:
         offset = 0
         page_size = 5000
         while True:
+            if offset:
+                report(
+                    Activity(
+                        f"Retrieving MAST page {offset // page_size + 1}",
+                        f"{offset} records so far",
+                    )
+                )
             table = self._request(
                 self._backend.query_criteria,
                 **criteria,

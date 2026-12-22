@@ -26,6 +26,7 @@ from .models import (
 from .modes import observing_mode_for
 from .pipeline.runner import PipelineCallable
 from .planning.resolver import make_reduction_plans
+from .progress import Activity, BatchProgress, Branch, counted, report
 from .provenance import ManifestStore
 from .stage1 import ThroughWorkflowResult, run_selected_through
 from .workspace import Workspace, bind_exposure, bind_group
@@ -74,6 +75,21 @@ class BatchBranchResult:
     workflow: ThroughWorkflowResult | None = None
     error: str | None = None
 
+    @property
+    def calibration_reused(self) -> bool:
+        """All requested calibration was reused, including a pruned endpoint."""
+        if self.workflow is None:
+            return False
+        stages = [
+            stage
+            for segment in self.workflow.segments
+            for stage in (segment.stage1, segment.stage2)
+            if stage is not None
+        ]
+        if self.workflow.stage3 is not None:
+            stages.append(self.workflow.stage3)
+        return bool(stages) and all(stage.status == "skipped" for stage in stages)
+
 
 @dataclass(frozen=True)
 class BatchWorkflowResult:
@@ -87,10 +103,12 @@ class BatchWorkflowResult:
 
 def prepare_batch(config: BatchConfig, *, discoverer: Discoverer | None = None) -> PreparedBatch:
     """Discover and resolve every branch without writing, downloading, or CRDS access."""
+    report(Activity("Preparing batch"))
     result = (discoverer or discover)(config.discovery)
     plans = make_reduction_plans(config.discovery, result.datasets)
     branches: list[BatchBranch] = []
-    for dataset_plan in plans:
+    for index, dataset_plan in enumerate(plans, 1):
+        report(Activity("Checking workspaces and resume", f"Dataset {index}/{len(plans)}"))
         for reduction in dataset_plan.reductions:
             endpoint = _endpoint(reduction)
             mode = observing_mode_for(reduction.group.exposures[0])
@@ -132,6 +150,7 @@ def prepare_batch(config: BatchConfig, *, discoverer: Discoverer | None = None) 
                         stage_actions=stage_actions,
                     )
                 )
+    report(Activity("Preparing batch summary", counted(len(branches), "branch", "branches")))
     return PreparedBatch(result, plans, tuple(branches), retention=config.retention)
 
 
@@ -155,7 +174,13 @@ def run_batch(
     """
     execution = prepared or prepare_batch(config, discoverer=discoverer)
     results: list[BatchBranchResult] = []
+    total = len(execution.branches)
+    failed = 0
+    reused = 0
+    report(BatchProgress(total))
     for branch in execution.branches:
+        members = branch.reduction.group.exposures if branch.config.group_id else (branch.exposure,)
+        report(Branch(members, branch.endpoint, branch.config.selection.detector))
         try:
             workflow = run_selected_through(
                 branch.config,
@@ -171,10 +196,15 @@ def run_batch(
             )
         except Exception as error:  # noqa: BLE001 - branch failures must not erase siblings.
             results.append(BatchBranchResult(branch=branch, status="failed", error=str(error)))
-            if config.failure_policy == "stop":
-                break
+            failed += 1
         else:
             results.append(BatchBranchResult(branch=branch, status="success", workflow=workflow))
+            reused += results[-1].calibration_reused
+        stop = results[-1].status == "failed" and config.failure_policy == "stop"
+        unattempted = total - len(results) if stop else 0
+        report(BatchProgress(total, len(results), failed, unattempted, reused))
+        if stop:
+            break
     return BatchWorkflowResult(execution, tuple(results))
 
 

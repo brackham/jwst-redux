@@ -14,6 +14,7 @@ from typing import Any
 
 from .exceptions import PipelineExecutionError
 from .file_identity import metadata
+from .progress import Activity, report
 
 
 @dataclass(frozen=True)
@@ -264,7 +265,8 @@ def resolve_level2_associations(
             "No archived Level-2 associations were discovered; cannot safely assign nod backgrounds."
         )
     candidates: dict[str, list[LocalAssociation]] = {}
-    for product in sorted(products.values(), key=lambda p: p.filename):
+    for index, product in enumerate(sorted(products.values(), key=lambda p: p.filename), 1):
+        report(Activity("Retrieving Stage 2 associations", f"File {index}/{len(products)}"))
         download = ensure_downloaded(product, cache, overwrite=True, downloader=downloader)
         text = download.path.read_text()
         try:

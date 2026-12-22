@@ -9,6 +9,7 @@ from ..config import DiscoveryConfig
 from ..datasets import attach_products, build_science_datasets
 from ..exceptions import ArchiveQueryError
 from ..models import Exposure, Product, ScienceDataset
+from ..progress import Activity, counted, report
 from .client import MastClient
 from .products import normalize_products, select_starting_products
 
@@ -79,8 +80,10 @@ def discover(
     client: ArchiveClient | None = None,
 ) -> DiscoveryResult:
     """Discover matching exposures and organize them without downloading."""
+    report(Activity("Querying MAST for exposures", config.query.label))
     archive = client or MastClient()
     records = archive.query_exposures(_mast_criteria(config), JWST_SEARCH_COLUMNS)
+    report(Activity("Filtering exposures", counted(len(records), "archive record")))
     normalized = map(normalize_exposure, records)
     exposures = tuple(
         sorted(
@@ -102,13 +105,16 @@ def discover(
     if any(exposure_id is None for exposure_id in exposure_ids):
         raise ArchiveQueryError("MAST returned an exposure without fileSetName.")
 
+    report(Activity("Retrieving product metadata", counted(len(exposures), "matching exposure")))
     product_records = archive.list_products([str(exposure_id) for exposure_id in exposure_ids])
+    report(Activity("Normalizing products", counted(len(product_records), "archive record")))
     normalized_products = normalize_products(product_records)
     products = select_starting_products(normalized_products, config.start_from)
     if not products:
         raise ArchiveQueryError(
             f"MAST returned no science _{config.start_from} products for the matched exposures."
         )
+    report(Activity("Organizing science datasets", counted(len(products), "science product")))
     exposures_with_products = tuple(
         replace(
             exposure,
@@ -120,7 +126,9 @@ def discover(
         )
         for exposure in attach_products(exposures, products)
     )
-    return DiscoveryResult(datasets=build_science_datasets(exposures_with_products))
+    datasets = build_science_datasets(exposures_with_products)
+    report(Activity("Discovery complete", counted(len(datasets), "dataset")))
+    return DiscoveryResult(datasets=datasets)
 
 
 def _mast_criteria(config: DiscoveryConfig) -> dict[str, Any]:

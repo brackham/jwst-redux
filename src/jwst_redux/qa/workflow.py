@@ -11,6 +11,8 @@ from typing import Any
 from ..config import WriteConfig
 from ..exceptions import JWSTReduxError, QAUnavailableError
 from ..modes import BOTS_MODE, FIXED_SLIT_MODE, SOSS_MODE
+from ..progress import Activity, Reused
+from ..progress import report as report_progress
 from ..provenance import ManifestStore, make_run_key, software_versions, utc_now
 from ..workspace import Workspace
 from . import QA_SCHEMA_VERSION
@@ -348,6 +350,7 @@ def _generate_one(
         )
         if not fixedslit:
             _set_pipeline_qa_status(manifest, pipeline_entry["run_id"], "success", run_id)
+        report_progress(Reused("QA"))
         return QAResult(
             stage,
             "skipped",
@@ -359,6 +362,7 @@ def _generate_one(
     try:
         if input_error:
             raise input_error
+        report_progress(Activity("Generating QA", f"Stage {stage[-1]}"))
         outputs = _plot(stage, inputs, output_dir, plotting_parameters)
         records = [{**_file_record(path), **manifest.file_record(path)} for path in outputs]
         quality = {}

@@ -25,6 +25,7 @@ from .pipeline.runner import (
     run_detector1,
     run_spec2,
 )
+from .progress import Activity, Branch, Member, Reused, report
 from .provenance import ManifestStore, make_run_key, software_versions, utc_now
 from .retention import RetentionResult, apply_retention
 from .selection import select_exposure, select_stage1_product
@@ -204,12 +205,16 @@ def run_selected_stage1(
 
     pipeline_started: float | None = None
     try:
+        report(Activity("Checking raw input"))
         download = ensure_downloaded(
             selected.product,
             workspace.raw,
             overwrite=overwrite or config.overwrite,
             downloader=downloader,
         )
+        if download.reused:
+            report(Reused("raw input"))
+        report(Activity("Checking Stage 1 inputs and CRDS"))
         _validate_nirspec_file_metadata(
             download.path,
             selected.exposure,
@@ -307,6 +312,7 @@ def run_selected_stage1(
                     "resumed_from_run_id": previous["run_id"],
                 },
             )
+            report(Reused("Stage 1"))
             return Stage1WorkflowResult(
                 selected=selected,
                 download=download,
@@ -318,6 +324,7 @@ def run_selected_stage1(
                 manifest_entry=manifest.entries()[-1],
             )
 
+        report(Activity("Stage 1", "Detector1Pipeline"))
         pipeline_started = time.monotonic()
         stage1 = run_detector1(
             download.path,
@@ -386,6 +393,7 @@ def run_selected_through(
     """Run every validated segment of the selected exposure in segment order."""
     if through not in {"stage1", "stage2", "stage3"}:
         raise PipelineExecutionError(f"Unsupported --through stage: {through}")
+    report(Activity("Preparing selection", config.selection.exposure_id))
     if observing_mode_for_query(config).execution_scope == "group":
         from .group_workflow import run_group_through
 
@@ -402,6 +410,8 @@ def run_selected_through(
             context_resolver=context_resolver,
         )
     selected_exposure = _discover_selected_exposure(config, discoverer)
+    report(Branch((selected_exposure.exposure,), through, selected_exposure.exposure.detector))
+    report(Activity("Resolving workspace"))
     config = bind_exposure(config, selected_exposure)
     from .pipeline.stages import pipeline_path_for
 
@@ -414,21 +424,24 @@ def run_selected_through(
     if through != "stage1" and config.retention == "final" and not (overwrite or config.overwrite):
         from .exposure_resume import retained_exposure
 
+        report(Activity("Checking retained endpoint", through))
         resumed = retained_exposure(
             config, selected_exposure, through, context_resolver or resolve_crds_context
         )
         if resumed is not None:
+            report(Reused(f"Stage {through[-1]} endpoint"))
             if config.qa_enabled:
                 _generate_qa_without_affecting_pipeline(config, (through,))
             return resumed
     segment_results: list[SegmentWorkflowResult] = []
     qa_succeeded = True
-    for product in selected_exposure.products:
+    for index, product in enumerate(selected_exposure.products, 1):
         selected = SelectedProduct(
             dataset=selected_exposure.dataset,
             exposure=selected_exposure.exposure,
             product=product,
         )
+        report(Member(selected, index, len(selected_exposure.products)))
         stage1 = run_selected_stage1(
             config,
             overwrite=overwrite,
@@ -457,6 +470,9 @@ def run_selected_through(
                 _generate_qa_without_affecting_pipeline(config, ("stage2",)) and qa_succeeded
             )
         segment_results.append(SegmentWorkflowResult(stage1=stage1, stage2=stage2))
+    report(Member())
+    if through in {"stage2", "stage3"} and tso3_supported:
+        report(Activity("Checking Stage 3 inputs"))
     readiness = (
         stage3_readiness(config, selected_exposure=selected_exposure)
         if through in {"stage2", "stage3"} and tso3_supported
@@ -500,6 +516,7 @@ def run_selected_through(
 
 def _generate_qa_without_affecting_pipeline(config: WriteConfig, stages: tuple[str, ...]) -> bool:
     """Generate derived QA without allowing plot failures to affect calibration."""
+    report(Activity("Checking QA", f"Stage {stages[0][-1]}"))
     from .qa.workflow import generate_qa
 
     try:
@@ -592,6 +609,7 @@ def _run_selected_stage3(
     context_resolver: ContextResolver | None,
 ) -> Stage3WorkflowResult:
     """Create/reuse one association and run TSO3 for the selected exposure only."""
+    report(Activity("Preparing Stage 3 association"))
     workspace = _workspace(config)
     manifest = ManifestStore.for_workspace(workspace.manifest, config.discovery.query.label)
     selected = readiness.selected
@@ -668,6 +686,7 @@ def _run_selected_stage2(
     overwrite: bool,
     pipeline: PipelineCallable | None,
 ) -> Stage2WorkflowResult:
+    report(Activity("Checking Stage 2 inputs"))
     workspace = _workspace(config)
     manifest = ManifestStore.for_workspace(workspace.manifest, config.discovery.query.label)
     resumed_from = stage1.manifest_entry.get("resumed_from_run_id")
@@ -788,6 +807,7 @@ def _run_selected_stage2(
                     },
                 },
             )
+            report(Reused("Stage 2"))
             return Stage2WorkflowResult(
                 selected=stage1.selected,
                 status="skipped",
@@ -799,6 +819,7 @@ def _run_selected_stage2(
                 manifest_entry=manifest.entries()[-1],
             )
 
+        report(Activity("Stage 2", "Spec2Pipeline"))
         pipeline_started = time.monotonic()
         stage2 = run_spec2(
             input_path,

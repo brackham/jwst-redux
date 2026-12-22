@@ -10,6 +10,7 @@ from typing import Any
 
 from .config import WriteConfig
 from .file_identity import file_matches
+from .progress import Activity, report
 from .provenance import ManifestStore, utc_now
 from .workspace import Workspace
 
@@ -41,6 +42,7 @@ def apply_retention(
     ``endpoint`` can become candidates. Every candidate is preflighted before the
     first unlink, and deletion progress is persisted after each file.
     """
+    report(Activity("Retention", config.retention))
     workspace = Workspace.for_config(config)
     manifest = ManifestStore.for_workspace(workspace.manifest, config.discovery.query.label)
     candidate_stages = {
