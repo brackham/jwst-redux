@@ -53,6 +53,23 @@ jwst-redux run configs/toi3884-bots-g395h.yaml --all
 calibration. `run` can download and process large JWST products, so review its plan and the configured
 `output.root` first. Example outputs are written below `work/`, which is ignored by Git.
 
+### Terminal progress
+
+`search`, `plan`, and `run` show live progress on stderr in interactive terminals. The spinner
+shows elapsed time for the current operation. Dataset, group, and input counters identify the
+current item. Use `--no-progress` on any of these commands to disable the display, for example
+`jwst-redux plan configs/go11441.yaml --no-progress`. CI, pipes, and redirection of either output
+stream disable animation automatically.
+
+`run --all` counts finished branches, including failures, against the prepared plan. Branches
+can take very different amounts of time. Reused calibrations count as successes. With the
+`stop` policy, later branches remain unattempted. A reused endpoint has passed the workflow's
+resume checks even if final retention removed intermediates. QA can still run independently.
+Diagnostics remain visible, and each workspace keeps pipeline logs in `logs/` alongside
+`manifest.json`.
+
+### Retention and QA
+
 Pipeline products are retained by default. Set `options.retention: final` to remove only recorded
 upstream-stage FITS products after the requested endpoint and all enabled QA complete successfully.
 Raw inputs, endpoint products, QA, logs, associations, provenance, and unrelated files are retained.
