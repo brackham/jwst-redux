@@ -2,9 +2,9 @@
 
 import logging
 import traceback
-from pathlib import Path
 
 import pytest
+import yaml
 from astropy.table import Table
 
 from jwst_redux.config import load_config, load_write_config
@@ -125,26 +125,50 @@ def test_credentials_are_rejected_from_config_without_echoing_values(tmp_path):
 
 
 def test_pipeline_class_overrides_and_legacy_compatibility(tmp_path):
-    import yaml
-
-    source = Path(__file__).parents[1] / "configs" / "toi3884.yaml"
-    data = yaml.safe_load(source.read_text())
+    spec2 = {"steps": {"photom": {"skip": True}}}
+    data = {
+        "query": {"target": "Test star", "instrument": "NIRISS", "exposure_type": "NIS_SOSS"},
+        "products": {"start_from": "uncal"},
+        "pipeline": {"stages": "auto", "spec2_overrides": spec2},
+        "output": {"root": str(tmp_path / "work")},
+        "stage1": {
+            "selection": {
+                "program_id": 1,
+                "observation_id": 1,
+                "visit_number": 1,
+                "exposure_number": "04101",
+                "exposure_id": "jw00001001001_04101_00001",
+            }
+        },
+        "options": {},
+    }
     legacy_path = tmp_path / "legacy.yaml"
     legacy_path.write_text(yaml.safe_dump(data))
     legacy = load_write_config(legacy_path)
-    assert legacy.overrides_for("Spec2Pipeline") == legacy.spec2_parameter_overrides
+    assert legacy.overrides_for("Spec2Pipeline") == legacy.spec2_parameter_overrides == spec2
+
     data["query"].update(instrument="NIRSPEC", exposure_type="NRS_FIXEDSLIT")
+    spec3 = {"steps": {"extract_1d": {"save_results": True}}}
     data["pipeline"] = {
         "stages": "auto",
-        "class_overrides": {"Spec3Pipeline": {"steps": {"extract_1d": {"save_results": True}}}},
+        "class_overrides": {"Spec3Pipeline": spec3},
     }
     path = tmp_path / "fixedslit.yaml"
     path.write_text(yaml.safe_dump(data))
     fixed = load_write_config(path)
+    assert fixed.discovery.query.exposure_type == "NRS_FIXEDSLIT"
     assert fixed.selection.detector is None
-    assert (
-        fixed.overrides_for("Spec3Pipeline") == data["pipeline"]["class_overrides"]["Spec3Pipeline"]
-    )
+    assert fixed.overrides_for("Spec3Pipeline") == spec3
+
+    data["stage1"]["selection"]["detector"] = "nrs1"
+    data["pipeline"]["class_overrides"]["Spec2Pipeline"] = spec2
+    path.write_text(yaml.safe_dump(data))
+    selected = load_write_config(path)
+    assert selected.selection.detector == "NRS1"
+    assert selected.overrides_for("Spec2Pipeline") == spec2
+    assert selected.overrides_for("Spec3Pipeline") == spec3
+
+    # Specifying both forms is ambiguous even if the two mappings are empty.
     data["pipeline"]["class_overrides"]["Spec2Pipeline"] = {}
     data["pipeline"]["spec2_overrides"] = {}
     path.write_text(yaml.safe_dump(data))
