@@ -227,7 +227,7 @@ def test_batch_runs_in_planned_order_and_isolates_workspaces_and_associations(
         workspace = Workspace.for_selection(config.discovery.output_root, branch.config.selection)
         manifest = json.loads(workspace.manifest.read_text(encoding="utf-8"))
         assert all(
-            entry["selection"]["workspace_name"] == workspace.root.name
+            entry["selection"]["workspace_name"] == branch.config.selection.workspace_name
             for entry in manifest["runs"]
         )
 

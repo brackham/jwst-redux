@@ -15,13 +15,20 @@ from typing import Any
 from .config import BatchConfig, ExposureSelectionConfig, WriteConfig, write_config_for_exposure
 from .mast.download import ProductDownloader
 from .mast.query import DiscoveryResult, discover
-from .models import DatasetPlan, Exposure, ReductionGroup, ReductionPlan, ScienceDataset
+from .models import (
+    DatasetPlan,
+    Exposure,
+    ReductionGroup,
+    ReductionPlan,
+    ScienceDataset,
+    SelectedExposure,
+)
 from .modes import observing_mode_for
 from .pipeline.runner import PipelineCallable
 from .planning.resolver import make_reduction_plans
 from .provenance import ManifestStore
 from .stage1 import ThroughWorkflowResult, run_selected_through
-from .workspace import Workspace
+from .workspace import Workspace, bind_exposure, bind_group
 
 Discoverer = Callable[[Any], DiscoveryResult]
 ContextResolver = Callable[[str], str]
@@ -97,15 +104,11 @@ def prepare_batch(config: BatchConfig, *, discoverer: Discoverer | None = None) 
                 selection = _selection_for(dataset_plan.dataset, exposure, detector=detector)
                 write_config = write_config_for_exposure(config, selection)
                 if mode.execution_scope == "group":
-                    from dataclasses import replace
-
-                    from .group_workflow import group_workspace_id
-
-                    write_config = replace(
+                    write_config = bind_group(write_config, reduction.group)
+                else:
+                    write_config = bind_exposure(
                         write_config,
-                        group_id=group_workspace_id(
-                            reduction.group, config.discovery.output_root.resolve()
-                        ),
+                        SelectedExposure(dataset_plan.dataset, exposure, reduction.group.products),
                     )
                 stage_actions = tuple(
                     (
@@ -207,7 +210,7 @@ def _stage_action(
     workspace = Workspace.for_config(config)
     if not workspace.manifest.is_file():
         return "run"
-    manifest = ManifestStore(workspace.manifest, config.discovery.query.label)
+    manifest = ManifestStore.for_workspace(workspace.manifest, config.discovery.query.label)
     if config.group_id is not None:
         from .group_resume import completed_group
 

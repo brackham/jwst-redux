@@ -120,7 +120,7 @@ Set `output.root` in your YAML to the existing reduction directory (including a 
 Drive directory). Fixed-slit batch QA selects recorded local groups using the query filters, without
 MAST discovery, downloads, CRDS access, or calibration. It needs only the manifest and its recorded
 Stage-3 `_x1d`/`_s2d` pairs. Each pair gets `spectra.png`, `snr_spectrum.png`, `spectrum_2d.png`,
-and `checks.json` under `groups/<group>/stage3/qa/<x1d-stem>/`. See the
+and `checks.json` under `<workspace>/stage3/qa/<x1d-stem>/`. See the
 [fixed-slit QA requirements and limitations](docs/fixedslit.md#stage-3-quality-assurance).
 
 The TOI-3884 public example is the NIRSpec/BOTS G395H configuration. See the
@@ -167,6 +167,15 @@ pytest
 
 The project deliberately delegates calibration behavior to the official `jwst` pipelines. Changes
 to orchestration behavior should include tests and preserve resumability and provenance.
+
+## Workspace organization
+
+New workspaces use native program/observation/visit directories with readable target,
+mode and optical labels, for example
+`go11441/obs007-tic49871464/visit001/nirspec-fixedslit/g140h-f100lp-s200a1/seq03102/`.
+Existing reductions continue to resume in place. Preview optional migration with
+`jwst-redux migrate-workspaces /path/to/output-root`. Relocation requires an
+explicit `--apply` action. See [naming, adoption and recovery](docs/workspaces.md).
 
 ## License
 

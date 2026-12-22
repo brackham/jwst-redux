@@ -77,8 +77,8 @@ def _compatibility_key(exposure: Exposure, detector: str | None) -> tuple[tuple[
     )
     metadata["pipeline_path"] = " -> ".join(pipeline_path_for(exposure).classes)
     values = tuple((field, _compatibility_value(value)) for field, value in metadata.items())
-    if any(not value for _, value in values):
-        missing = [field for field, value in values if not value]
+    if any(not value for field, value in values if field != "target_name"):
+        missing = [field for field, value in values if not value and field != "target_name"]
         raise PlanningError(
             "Cannot determine association compatibility; missing metadata: " + ", ".join(missing)
         )

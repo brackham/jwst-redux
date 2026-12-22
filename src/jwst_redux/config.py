@@ -114,6 +114,8 @@ class WriteConfig:
     )
 
     resume_target_alias: str | None = None
+    workspace_path: Path | None = None
+    workspace_metadata: dict[str, Any] | None = None
 
     def overrides_for(self, pipeline_class: str) -> dict[str, Any]:
         legacy = {

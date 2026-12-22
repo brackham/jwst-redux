@@ -101,6 +101,7 @@ class PipelineStage:
     association_required: bool = False
     association_scope: str | None = None
     parameters: dict[str, Any] = field(default_factory=dict)
+    output_dirs: tuple[Path, ...] = ()
 
 
 @dataclass(frozen=True)

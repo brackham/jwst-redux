@@ -19,6 +19,8 @@ class ObservingMode:
     label: str
     dataset_identity_fields: tuple[str, ...]
     compatibility_fields: tuple[str, ...]
+    workspace_mode: str
+    optical_fields: tuple[str, ...]
     detector_branches: bool = False
     detector_validation_rule: str | None = None
     is_tso: bool = True
@@ -36,17 +38,23 @@ class ObservingMode:
 SUPPORTED_MODES: dict[tuple[str, str], ObservingMode] = {
     SOSS_MODE: ObservingMode(
         label="NIRISS/SOSS",
+        workspace_mode="niriss-soss",
+        optical_fields=("optical_elements",),
         dataset_identity_fields=("program_id", "observation_id", "visit_number"),
         compatibility_fields=("optical_elements", "subarray"),
     ),
     BOTS_MODE: ObservingMode(
         label="NIRSpec/BOTS",
+        workspace_mode="nirspec-bots",
+        optical_fields=("grating", "filter"),
         dataset_identity_fields=("program_id", "observation_id", "visit_number"),
         compatibility_fields=("detector", "grating", "filter", "subarray"),
         detector_branches=True,
     ),
     FIXED_SLIT_MODE: ObservingMode(
         label="NIRSpec/Fixed Slit",
+        workspace_mode="nirspec-fixedslit",
+        optical_fields=("grating", "filter", "fixed_slit"),
         dataset_identity_fields=("program_id", "observation_id", "visit_number"),
         compatibility_fields=("grating", "filter", "fixed_slit", "subarray", "visit_number"),
         is_tso=False,

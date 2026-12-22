@@ -53,3 +53,19 @@ writing partial proof. Historical runs and FITS files are unchanged. Paths not r
 manifest are ignored, allowing one snapshot to cover several workspaces. Imports are local and do
 not query MAST or execute calibration. A newly generated snapshot after an unexplained change is
 not a substitute for the missing historical evidence.
+
+## Pruned time-series endpoints
+
+For SOSS and BOTS, a successful final-retention receipt must cover the deleted
+Stage 1 or Stage 1 and 2 FITS products. Resume checks the selected segment set,
+raw file identities, software, resolved context, overrides, upstream run IDs
+and endpoint outputs. For TSO3 it also checks the recorded association digest
+and ordered science paths. Missing proof requires the usual stage-by-stage
+checks. Requesting an earlier stage after pruning can require recalibration.
+
+## Workspace locations
+
+Readable paths and internal identities are separate. The resolver matches existing reductions
+from provenance and reuses them in place. An alias change leaves the assigned path intact. Optional relocation rebases
+manifest paths and retains the original manifest and all file checksums. Association and science
+bytes remain unchanged. See [workspace migration and interruption recovery](workspaces.md).

@@ -20,7 +20,7 @@ metadata because MAST's JWST mission service exposes the disperser through `opti
 
 The scientific dataset identity is program, observation, and visit number. Compatible execution
 groups additionally preserve target, grating/filter, primary fixed slit, and subarray. A group runs
-all useful detector products and nod exposures together, under `output.root/groups/`; it is not a
+all useful detector products and nod exposures together in one [readable workspace](workspaces.md); it is not a
 BOTS detector branch. STScI's `nrsfss_valid_detector` determines the useful optical paths. Stage 2
 keeps detectors separate through its official associations; Stage 3 includes both useful detectors.
 S200A1 and S200A2 remain separate groups in this initial implementation.
@@ -91,7 +91,7 @@ or time-series light curve is generated.
 Each official source/slit product gets a separate directory:
 
 ```text
-<output.root>/groups/<group>/stage3/qa/<full-x1d-stem>/
+<workspace>/stage3/qa/<full-x1d-stem>/
     spectra.png
     snr_spectrum.png
     spectrum_2d.png

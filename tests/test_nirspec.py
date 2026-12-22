@@ -356,7 +356,7 @@ def test_nirspec_qa_dispatch_and_detector_coverage_report(monkeypatch, tmp_path:
     config = _batch_config(tmp_path, "G395H")
     prepared = prepare_batch(config, discoverer=lambda _: _discovery("G395H"))
     branch = next(item for item in prepared.branches if item.config.selection.detector == "NRS2")
-    workspace = Workspace.for_selection(config.discovery.output_root, branch.config.selection)
+    workspace = Workspace.for_config(branch.config)
     workspace.create()
     path = workspace.stage2 / "synthetic_nrs2_x1dints.fits"
     _nirspec_x1dints(path)
